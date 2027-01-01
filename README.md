@@ -190,6 +190,8 @@ Le filtre **transkun-chord** combine deux étapes :
 
 ### 8. Éditer la partition
 
+Depuis la page d'accueil, le bouton **« ✏️ Éditeur vierge »** ouvre directement l'éditeur avec une partition vierge (5 systèmes × 4 mesures, 4/4, Do, 120 BPM), sans transcription. Glisser-déposer dans le fond de la partition sélectionne toutes les notes du rectangle (marquee ; `Ctrl` pour ajouter).
+
 #### Sélection
 
 | Action | Raccourci |
@@ -214,14 +216,30 @@ Le filtre **transkun-chord** combine deux étapes :
 
 | Action | Bouton | Raccourci |
 |--------|--------|-----------|
-| Assigner main droite | ✋ Droite | — |
-| Assigner main gauche | 🤚 Gauche | — |
+| Assigner main droite | ✋ Droite | `1` |
+| Assigner main gauche | 🤚 Gauche | `2` |
 | Supprimer | 🗑 | Suppr |
 | Annuler | ↩ Annuler | Ctrl+Z |
 | Rétablir | ↪ Rétablir | Ctrl+Y / Ctrl+Shift+Z |
 | Désélectionner | — | Échap |
-| Insérer note | ➕ Note | — |
-| Insérer silence | ➕ Silence | — |
+| Insérer note | ➕ Note | `n` |
+| Insérer silence | ➕ Silence | `r` |
+| Ajouter une mesure | ➕ Mesure | `+` |
+| Retirer la dernière mesure | — | `-` |
+| Tout sélectionner | — | Ctrl+A |
+| Couper | — | Ctrl+X |
+| Transposer ±2 demi-tons | — | Ctrl+↑ / Ctrl+↓ |
+
+#### Entrée clavier de hauteur (anglo-saxonne, touches *plaines*)
+
+| Touche | Note | Touche | Note |
+|--------|------|--------|------|
+| `a` | La | `f` | Fa |
+| `b` | Si | `g` | Sol |
+| `c` | Do | `e` | Mi |
+| `d` | Ré | | |
+
+`Shift` + lettre = dièse (La♯, Do♯, Ré♯, Fa♯, Sol♯ uniquement) ; `z` / `m` = octave −1 / +1 (base : Do 4 main droite, Do 3 main gauche). L'insertion reprend la main et la durée déjà sélectionnées. Les touches `Ctrl` sont réservées à `C/X/V/Z/Y/A` pour ne jamais déclencher les raccourcis navigateur (`Ctrl+W`, `Ctrl+R`, `Ctrl+F`…).
 
 ### 9. Lire la partition
 

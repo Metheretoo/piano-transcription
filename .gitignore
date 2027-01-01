@@ -71,3 +71,4 @@ outputs/*.pdf
 # macOS
 Spotlight-V*
 .DS_Store
+.cortex/

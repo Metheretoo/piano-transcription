@@ -57,6 +57,14 @@ svg .uncertain-highlight {
   50%      { stroke-opacity: 1.0; }
 }
 
+/* ── Marquee de sélection (drag sur le fond du SVG) ─────────────────────── */
+.marquee-rect {
+  fill: rgba(124, 58, 237, 0.14);
+  stroke: #9f67ff;
+  stroke-width: 1.5;
+  stroke-dasharray: 5, 3;
+}
+
 body {
   font-family: var(--font);
   background: var(--bg);

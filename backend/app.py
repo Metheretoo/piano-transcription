@@ -108,14 +108,23 @@ def _init_pydantic_models():
 
 # ── P1.5 : Vérification des prérequis au démarrage ─────────────────────────────
 from verify_prerequisites import verify_prerequisites
+from runtime_paths import data_dir as _runtime_data_dir
 
 # Configuration du chemin du frontend
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-UPLOADS_DIR = os.path.abspath(os.path.join(BASE_DIR, '..', 'uploads'))
+# Données d'exécution : AUDIOSCORE_DATA_DIR (ex. %APPDATA%\AudioScore) sinon
+# défaut historique (<racine>/uploads). Les valeurs par défaut sont inchangées.
+_runtime_data = _runtime_data_dir()
+if _runtime_data:
+    UPLOADS_DIR = os.path.join(_runtime_data, 'uploads')
+    LOG_PATH = os.path.join(_runtime_data, 'server.log')
+else:
+    UPLOADS_DIR = os.path.abspath(os.path.join(BASE_DIR, '..', 'uploads'))
+    LOG_PATH = os.path.join(BASE_DIR, 'server.log')
 os.makedirs(UPLOADS_DIR, exist_ok=True)
+os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
 
 # ── Logging vers fichier (lisible sans console) ───────────────────────────────
-LOG_PATH = os.path.join(BASE_DIR, 'server.log')
 logging.basicConfig(
     level=logging.DEBUG,
     format='%(asctime)s [%(levelname)s] %(message)s',
@@ -142,10 +151,19 @@ except ImportError as e:
 except Exception as e:
     _tonality_detector_status['error'] = str(e)
     logger.warning(f"[P1.4] tonality_detector erreur : {e}")
-FRONTEND_DIR = os.path.join(BASE_DIR, '..', 'frontend')
+if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+    FRONTEND_DIR = os.path.join(sys._MEIPASS, 'frontend')
+else:
+    FRONTEND_DIR = os.path.join(BASE_DIR, '..', 'frontend')
 
 app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path='/static')
-CORS(app)
+# Origines autorisées : AUDIOSCORE_CORS_ORIGINS (liste séparée par des virgules)
+# sinon défaut historique CORS(app) — toutes les origines.
+_cors_origins_env = os.environ.get('AUDIOSCORE_CORS_ORIGINS')
+if _cors_origins_env:
+    CORS(app, resources={r'/*': {'origins': [o.strip() for o in _cors_origins_env.split(',') if o.strip()]}})
+else:
+    CORS(app)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50 MB max
 
 # ── Désactiver le cache de développement ─────────────────────────
@@ -623,9 +641,10 @@ def transcribe_progress(job_id):
             if current_status == last_status:
                 # Même statut, on attend un peu avant de re-vérifier
                 time.sleep(0.5)
-                # Heartbeat toutes les 15 secondes (commentaire pour éviter les problèmes)
+                # Heartbeat toutes les 15 secondes (commentaire SSE, garde la connexion active)
                 if time.time() - last_heartbeat > 15:
                     last_heartbeat = time.time()
+                    yield ":\n\n"
                 continue
             
             last_status = current_status
@@ -708,7 +727,7 @@ def transcribe_progress(job_id):
         mimetype='text/event-stream',
         headers={
             'Cache-Control': 'no-cache',
-            'Connection': 'keep-alive',
+            # Pas de 'Connection' : en-tête hop-by-hop, rejeté par Waitress (PEP 3333)
             'X-Accel-Buffering': 'no',
         }
     )
@@ -899,8 +918,11 @@ else:
     logger.info("[P1.5] ✅ Prérequis validés — démarrage de l'application")
 
 if __name__ == '__main__':
+    # Liaison / port externalisés (défauts historiques : 0.0.0.0:5000).
+    _host = os.environ.get('AUDIOSCORE_HOST', '0.0.0.0')
+    _port = int(os.environ.get('AUDIOSCORE_PORT', '5000'))
     print("\n🎵 Audio-to-Sheet Music v3.0.0")
-    print("📡 Server: http://localhost:5000")
+    print(f"📡 Server: http://localhost:{_port}")
     print("📖 API Docs:")
     print("   GET    /                    - Interface web")
     print("   GET    /api/health          - Health check")
@@ -912,4 +934,8 @@ if __name__ == '__main__':
     print("   GET    /api/status          - Check job status")
     print("   GET    /api/midi            - Download MIDI file")
     print("   GET    /api/score           - Download MusicXML file")
-    app.run(host='0.0.0.0', port=5000, debug=False)
+    if os.environ.get('AUDIOSCORE_SERVER', 'waitress').lower() != 'dev':
+        from waitress import serve
+        serve(app, host=_host, port=_port, threads=4)
+    else:
+        app.run(host=_host, port=_port, debug=False)

@@ -10,7 +10,7 @@
   <!--  <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />-->
-  <link rel="stylesheet" href="/css/style.css?v=12" />
+  <link rel="stylesheet" href="/css/style.css?v=13" />
 </head>
 
 <body>
@@ -59,6 +59,11 @@
 
       <button id="btn-transcribe" class="btn btn-accent btn-transcribe" disabled>
         <span class="btn-icon">▶</span> Transcrire
+      </button>
+
+      <button id="btn-blank-editor" class="btn btn-secondary btn-blank-editor" type="button"
+        title="Ouvrir directement l'éditeur avec une partition vierge (5 systèmes × 4 mesures), sans transcription">
+        <span class="btn-icon">✏️</span> Éditeur vierge
       </button>
 
       <!-- Paramètres -->
@@ -484,8 +489,8 @@
 
         <div class="tool-group">
           <span class="tool-group-label">Transposer</span>
-          <button id="btn-up" class="tool-btn" title="Monter d'un demi-ton (↑)">↑</button>
-          <button id="btn-down" class="tool-btn" title="Descendre d'un demi-ton (↓)">↓</button>
+          <button id="btn-up" class="tool-btn" title="Monter d'un demi-ton (↑) — Ctrl+↑ : +2 demi-tons">↑</button>
+          <button id="btn-down" class="tool-btn" title="Descendre d'un demi-ton (↓) — Ctrl+↓ : −2 demi-tons">↓</button>
           <button id="btn-enharmonic" class="tool-btn enharmonic-btn" title="Changer l'enharmonie (dièse ↔ bémol)">♯/♭</button>
         </div>
 
@@ -542,8 +547,9 @@
 
         <div class="tool-group">
           <span class="tool-group-label">Édition</span>
-          <button id="btn-add-note" class="tool-btn" title="Insérer une note (Noire)">➕ Note</button>
-          <button id="btn-add-rest" class="tool-btn" title="Insérer un silence (Noire)">➕ Silence</button>
+          <button id="btn-add-note" class="tool-btn" title="Insérer une note (durée sélectionnée)">➕ Note</button>
+          <button id="btn-add-rest" class="tool-btn" title="Insérer un silence (durée sélectionnée)">➕ Silence</button>
+          <button id="btn-add-measure" class="tool-btn" title="Ajouter une mesure en fin de partition (+)">➕ Mesure</button>
           <button id="btn-delete" class="tool-btn btn-danger" title="Supprimer la note (Suppr)">🗑</button>
           <button id="btn-undo" class="tool-btn" title="Annuler (Ctrl+Z)" disabled>↩ Annuler</button>
           <button id="btn-redo" class="tool-btn" title="Rétablir (Ctrl+Y)" disabled>↪ Rétablir</button>
@@ -659,10 +665,10 @@
   <!-- ══ Scripts ════════════════════════════════════════════════════════════════ -->
   <script src="/js/lib/soundfont-player.min.js"></script>
   <script src="/js/lib/vexflow.js"></script>
-<script src="/js/renderer.js?v=39"></script>
-<script src="/js/editor.js?v=22"></script>
+<script src="/js/renderer.js?v=40"></script>
+<script src="/js/editor.js?v=23"></script>
   <script src="/js/ScorePlayer.js?v=15"></script>
-<script src="/js/app.js?v=27"></script>
+<script src="/js/app.js?v=28"></script>
 
 </body>
 

@@ -7,6 +7,24 @@ import tempfile
 import numpy as np
 import pretty_midi
 
+from runtime_paths import model_dir as _model_dir
+
+
+def _python_module_command(module_name, args):
+    """Commande pour lancer un module Python en subprocess, gelé ou non.
+
+    - `AUDIOSCORE_PYTHON` défini : l'interpréteur indiqué, avec `-m`.
+    - Mode PyInstaller (*frozen*) : l'`.exe` lui-même, avec `--run-module`
+      (géré par le launcher, qui exécute le module via `runpy`).
+    - Sinon : `sys.executable -m <module>` (comportement historique).
+    """
+    override = os.environ.get('AUDIOSCORE_PYTHON')
+    if override:
+        return [override, '-m', module_name, *args]
+    if getattr(sys, 'frozen', False):
+        return [sys.executable, '--run-module', module_name, *args]
+    return [sys.executable, '-m', module_name, *args]
+
 
 # ── P1.2 : Exception personnalisée pour le mode strict ─────────────────────────
 
@@ -230,7 +248,7 @@ def transcribe_audio(audio_path, options=None, warnings=None):
     
     # Protection basse : forcer la conservation des notes graves (< BASS_ANCHOR)
     from voice_engine import BASS_ANCHOR
-    _bass_protection_level = float(options.get('bass_protection_velocity', 0.0))
+    _bass_protection_level = float(options.get('bass_protection_velocity') or 0.0)
     _protected_count = 0
     if _bass_protection_level > 0.0:
         # Pour les notes graves, on force la vélocité à un niveau minimum
@@ -334,12 +352,12 @@ def run_transkun(audio_path, options):
         # Appel externe pour isoler la mémoire et éviter les conflits de dépendances
         # [FIX CRITIQUE] Utiliser sys.executable pour forcer le Python du venv
         # Sinon "python" peut aller chercher sur C:/ProgramData/... ou autre PATH système
-        cmd = [
-            sys.executable, "-m", "transkun.transcribe",
+        # En mode gelé (PyInstaller), --run-module remplace le `-m` de l'interpréteur.
+        cmd = _python_module_command('transkun.transcribe', [
             audio_path,
             temp_midi_path,
             "--device", device_arg
-        ]
+        ])
         
         # [FIX] Ajouter le venv Scripts au PATH pour que les .exe de Transkun soient trouvables
         # Le venv utilise moduleconf, sox, seaborn etc. qui ont des dépendances natives (.exe)
@@ -603,7 +621,7 @@ def run_piano_transcription(audio_path, options):
     # =========================================================
     # CHECKPOINT DOWNLOAD
     # =========================================================
-    checkpoint_dir = os.path.join(os.path.expanduser('~'), 'piano_transcription_inference_data')
+    checkpoint_dir = _model_dir()
     checkpoint_path = os.path.join(
         checkpoint_dir,
         'note_F1=0.9677_pedal_F1=0.9186.pth'
@@ -1000,13 +1018,12 @@ def run_demucs_isolation(audio_path, warning_msgs):
     out_dir = tempfile.mkdtemp(prefix="demucs_")
     
     try:
-        cmd = [
-            sys.executable, '-m', 'demucs',
+        cmd = _python_module_command('demucs', [
             '--two-stems', 'other',
             '-n', 'htdemucs',
             '-o', out_dir,
             audio_path,
-        ]
+        ])
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
 
         if result.returncode != 0:

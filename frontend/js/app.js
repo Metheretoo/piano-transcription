@@ -145,6 +145,10 @@ function initUploadZone() {
     startTranscription(selectedFile);
   });
 
+  document.getElementById('btn-blank-editor')?.addEventListener('click', () => {
+    openBlankEditor();
+  });
+
   document.getElementById('btn-new-upload')?.addEventListener('click', () => {
     if (player) player.stop();
     // Remettre à zéro la barre de progression de lecture (visuel uniquement, la lecture démarre bien au début)
@@ -186,6 +190,25 @@ function initUploadZone() {
     const displaySettings = document.querySelector('.show-before-score');
     if (displaySettings) displaySettings.style.display = 'none';
   });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Éditeur vierge (sans transcription)
+   ═══════════════════════════════════════════════════════════════════════════ */
+function openBlankEditor() {
+  if (player) player.stop();
+  currentJobId = null;
+  // Réinitialiser les panneaux spécifiques à une transcription précédente.
+  ['tempo-detected-info', 'tempo-adjust-panel', 'transcription-warnings'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
+  const keySigToolbar = document.getElementById('key-sig-toolbar');
+  if (keySigToolbar) keySigToolbar.value = 'C';
+  showSection('score');
+  editor.loadScore(editor.createBlankScore());
+  window.currentScoreData = editor.getScoreData();
+  showToast('✏️ Partition vierge — 5 systèmes × 4 mesures (4/4, Do, 120 BPM).', 'info');
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1357,6 +1380,7 @@ function initToolbar() {
 
   document.querySelectorAll('.dur-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      editor.setSelectedDuration(btn.dataset.dur);
       editor.setDurationSelected(btn.dataset.dur);
       document.querySelectorAll('.dur-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
@@ -1376,6 +1400,7 @@ function initToolbar() {
 
   document.getElementById('btn-add-note')?.addEventListener('click', () => editor.insertNoteAfterSelected(false));
   document.getElementById('btn-add-rest')?.addEventListener('click', () => editor.insertNoteAfterSelected(true));
+  document.getElementById('btn-add-measure')?.addEventListener('click', () => editor.addMeasure());
   document.getElementById('btn-delete')?.addEventListener('click', () => editor.deleteSelected());
   document.getElementById('btn-undo')?.addEventListener('click', () => editor.undo());
   document.getElementById('btn-redo')?.addEventListener('click', () => editor.redo());
@@ -1393,6 +1418,9 @@ function initToolbar() {
 
   if (typeof renderer !== 'undefined' && renderer && typeof renderer.enableDragDrop === 'function') {
     renderer.enableDragDrop(editor);
+  }
+  if (typeof renderer !== 'undefined' && renderer && typeof renderer.enableMarquee === 'function') {
+    renderer.enableMarquee(editor);
   }
 
   document.getElementById('btn-export-pdf')?.addEventListener('click', exportPdf);
@@ -1619,6 +1647,8 @@ function initKeyboardShortcuts() {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
 
     switch (true) {
+      case e.ctrlKey && e.key === 'ArrowUp': e.preventDefault(); editor.transposeSelected(2); break;
+      case e.ctrlKey && e.key === 'ArrowDown': e.preventDefault(); editor.transposeSelected(-2); break;
       case e.key === 'ArrowUp': e.preventDefault(); editor.transposeSelected(1); break;
       case e.key === 'ArrowDown': e.preventDefault(); editor.transposeSelected(-1); break;
       case e.ctrlKey && e.key === 'ArrowRight': e.preventDefault(); editor.shiftNoteTime(+1); break;
@@ -1630,13 +1660,28 @@ function initKeyboardShortcuts() {
       case (e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey: e.preventDefault(); editor.undo(); break;
       case (e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.key === 'z' && e.shiftKey)): e.preventDefault(); editor.redo(); break;
       case (e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C'): e.preventDefault(); editor.copySelected(); break;
+      case (e.ctrlKey || e.metaKey) && (e.key === 'x' || e.key === 'X'): e.preventDefault(); editor.cutSelected(); break;
       case (e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V'): e.preventDefault(); editor.pasteAfterSelected(); break;
-      case e.key === 'w' || e.key === 'W': editor.setDurationSelected('w'); break;
-      case e.key === 'h' || e.key === 'H': editor.setDurationSelected('h'); break;
-      case e.key === 'q' || e.key === 'Q': editor.setDurationSelected('q'); break;
-      case e.key === '8': editor.setDurationSelected('8'); break;
-      case e.key === '6': editor.setDurationSelected('16'); break;
+      case (e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A'): e.preventDefault(); editor.selectAll(); break;
+      case e.key === 'w' || e.key === 'W': editor.setSelectedDuration('w'); editor.setDurationSelected('w'); break;
+      case e.key === 'h' || e.key === 'H': editor.setSelectedDuration('h'); editor.setDurationSelected('h'); break;
+      case e.key === 'q' || e.key === 'Q': editor.setSelectedDuration('q'); editor.setDurationSelected('q'); break;
+      case e.key === '8': editor.setSelectedDuration('8'); editor.setDurationSelected('8'); break;
+      case e.key === '6': editor.setSelectedDuration('16'); editor.setDurationSelected('16'); break;
       case e.key === '.': editor.toggleDotSelected(); break;
+      case e.key === '+': e.preventDefault(); editor.addMeasure(); break;
+      case e.key === '-': e.preventDefault(); editor.removeLastMeasure(); break;
+      // Entrée de hauteur (plaines, sans Ctrl/Alt) : a=La … g=Sol, Shift=dièse.
+      case ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'A', 'B', 'C', 'D', 'E', 'F', 'G'].includes(e.key)
+        && !e.ctrlKey && !e.metaKey && !e.altKey:
+        editor.insertPitch(e.key.toLowerCase(), { sharp: e.shiftKey }); break;
+      case e.key === 'r' || e.key === 'R': if (!e.ctrlKey && !e.metaKey && !e.altKey) editor.insertRestKey(); break;
+      case e.key === 'n' || e.key === 'N': if (!e.ctrlKey && !e.metaKey && !e.altKey) editor.insertLastPitchNote(); break;
+      case e.key === '1': if (!e.ctrlKey && !e.metaKey && !e.altKey) editor.assignHandSelected('treble'); break;
+      case e.key === '2': if (!e.ctrlKey && !e.metaKey && !e.altKey) editor.assignHandSelected('bass'); break;
+      case e.key === 'z' || e.key === 'Z': if (!e.ctrlKey && !e.metaKey && !e.altKey) editor.adjustOctave(-1); break;
+      case e.key === 'm' || e.key === 'M': if (!e.ctrlKey && !e.metaKey && !e.altKey) editor.adjustOctave(1); break;
+      case e.key === "'": editor.toggleEnharmonic(); break;
       case e.key === 'Escape': editor.clearSelection(); if (player && player.isPlaying) player.stop(); break;
     }
   });

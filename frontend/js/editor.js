@@ -97,6 +97,7 @@ class ScoreEditor {
     this.history         = []; // snapshots JSON
     this.historyIdx      = -1;
     this.MAX_HISTORY     = 30;
+    this.selectedDuration = 'q'; // durée utilisée par l'insertion (➕ Note / ➕ Silence)
 
     /* Callback de clic sur une note depuis le renderer */
     renderer.onNoteClick((noteId, noteInfo, keyIdx, event) => {
@@ -113,13 +114,105 @@ class ScoreEditor {
     this.selectedKeyIdx  = 0;
     this.history         = [];
     this.historyIdx      = -1;
+    this.selectedDuration = 'q'; // réinitialiser la durée d'insertion à la noire
+    this.octaveOffset = 0;
+    this.lastPitch = 60;
     this._render();
     this._updateMeta();
     this._updatePropsPanel(null);
     this._updateUndoRedo();
   }
 
+  /** Mémorise la durée à utiliser pour la prochaine insertion (sans modifier la sélection). */
+  setSelectedDuration(durStr) {
+    if (DUR_TO_BEATS[durStr] !== undefined) this.selectedDuration = durStr;
+  }
+
   getScoreData() { return this.scoreData; }
+
+  /**
+   * Partition vierge : 20 mesures (5 systèmes × 4), 4/4, Do, 120 BPM.
+   * Chaque mesure contient un silence rond (w) en main droite et en main gauche.
+   */
+  createBlankScore() {
+    const measures = [];
+    for (let i = 0; i < 20; i++) {
+      const beat = i * 4.0;
+      const wholeRest = (hand) => ({
+        id: generateId(),
+        keys: [getRestKey('w', hand)],
+        durationStr: 'w',
+        dots: 0,
+        isRest: true,
+        startBeat: beat,
+        duration: 4.0,
+        midiPitch: null,
+        hand,
+        amplitude: 0,
+      });
+      measures.push({ treble: [wholeRest('treble')], bass: [wholeRest('bass')], isDownbeat: i === 0, measureNumber: i + 1 });
+    }
+    return {
+      tempo: 120,
+      timeSignature: [4, 4],
+      keySignature: 'C',
+      totalMeasures: measures.length,
+      measures,
+      pedalMarkings: [],
+      chordSymbols: [],
+    };
+  }
+
+  /** Ajoute une mesure vierge (silence rond dans chaque main) en fin de partition. */
+  addMeasure() {
+    if (!this.scoreData) return;
+    const [num, den] = this.scoreData.timeSignature || [4, 4];
+    const beatsPerMeasure = num * (4.0 / den);
+    const beat = this.scoreData.totalMeasures * beatsPerMeasure;
+    const wholeRest = (hand) => ({
+      id: generateId(),
+      keys: [getRestKey('w', hand)],
+      durationStr: 'w',
+      dots: 0,
+      isRest: true,
+      startBeat: beat,
+      duration: beatsPerMeasure,
+      midiPitch: null,
+      hand,
+      amplitude: 0,
+    });
+    this._pushHistory();
+    this.scoreData.measures.push({
+      treble: [wholeRest('treble')], bass: [wholeRest('bass')],
+      isDownbeat: false, measureNumber: this.scoreData.totalMeasures + 1,
+    });
+    this.scoreData.totalMeasures = this.scoreData.measures.length;
+    this._render();
+    this._updateMeta();
+    this._updateUndoRedo();
+    if (typeof showToast === 'function') showToast('➕ Mesure ajoutée.', 'success');
+  }
+
+  /** Retire la dernière mesure si elle ne contient que des silences (undoable). */
+  removeLastMeasure() {
+    if (!this.scoreData || this.scoreData.measures.length <= 1) {
+      if (typeof showToast === 'function') showToast('⚠️ Plus de mesure à retirer.', 'warning');
+      return;
+    }
+    const last = this.scoreData.measures[this.scoreData.measures.length - 1];
+    const hasNotes = [...(last.treble || []), ...(last.bass || [])].some(n => !n.isRest);
+    if (hasNotes) {
+      if (typeof showToast === 'function') showToast('⚠️ La dernière mesure contient des notes.', 'warning');
+      return;
+    }
+    this._pushHistory();
+    this.scoreData.measures.pop();
+    this.scoreData.totalMeasures = this.scoreData.measures.length;
+    this._render();
+    this._updateMeta();
+    this._updateUndoRedo();
+    if (typeof showToast === 'function') showToast('➖ Dernière mesure retirée.', 'success');
+  }
 
   /* ── Sélection ─────────────────────────────────────────────────────── */
   _select(noteId, noteData, keyIdx, event) {
@@ -152,6 +245,29 @@ class ScoreEditor {
     this._updatePropsPanel(this.selectedNoteIds.length > 1 ? { isMulti: true, count: this.selectedNoteIds.length } : noteData);
   }
 
+  /**
+   * Sélectionne plusieurs notes d'un coup (marquee).
+   * @param {string[]} ids — IDs dans l'ordre d'affichage (noteMap du renderer)
+   * @param {{additive?: boolean}} [options] — Ctrl : fusionner avec l'existant
+   */
+  selectIds(ids, options = {}) {
+    const valid = (ids || []).filter(id => this._findById(id));
+    let finalIds = [...new Set(valid)];
+    if (options.additive && this.selectedNoteIds.length > 0) {
+      finalIds = [...this.selectedNoteIds.filter(id => this._findById(id)), ...finalIds.filter(id => !this.selectedNoteIds.includes(id))];
+    }
+    if (finalIds.length === 0) {
+      this.clearSelection();
+      return;
+    }
+    this.selectedNoteIds = finalIds;
+    this.selectedNoteId = finalIds[0];
+    this.selectedKeyIdx = 0;
+    this.renderer.highlightNote(this.selectedNoteIds, 0);
+    const primary = this._findById(finalIds[0]).note;
+    this._updatePropsPanel(finalIds.length > 1 ? { isMulti: true, count: finalIds.length } : primary);
+  }
+
   clearSelection() {
     this.selectedNoteId = null;
     this.selectedNoteIds = [];
@@ -162,32 +278,43 @@ class ScoreEditor {
 
   /* ── Opérations sur la note sélectionnée ───────────────────────────── */
 
-  /** Transpose la note de `semitones` demi-tons. */
+  /** Transpose la note de `semitones` demi-tons (ou toutes les notes sélectionnées). */
   transposeSelected(semitones) {
+    if (this.selectedNoteIds && this.selectedNoteIds.length > 1) {
+      this._transposeMultiple(semitones);
+      return;
+    }
     const found = this._findSelected();
     if (!found || found.note.isRest) return;
-
     this._pushHistory();
+    this._transposeOne(found, semitones, this.selectedKeyIdx ?? 0);
+    this._render();
+    this._afterEdit(found.note);
+  }
 
+  /** Mutation de transposition d'une seule note (sans historique ni rendu). */
+  _transposeOne(found, semitones, keyIdx) {
     const note = found.note;
-    const keyIdx = this.selectedKeyIdx ?? 0;
     const keySig = this.scoreData.keySignature || 'C';
-
-    // Transposer uniquement la note spécifique de l'accord sélectionnée par l'utilisateur
     if (note.keys && note.keys.length > keyIdx) {
       const targetKey = note.keys[keyIdx];
       const pitch = vexflowKeyToMidi(targetKey);
       const newPitch = Math.max(21, Math.min(108, pitch + semitones));
       note.keys[keyIdx] = midiToVexflowKey(newPitch, keySig);
-
-      // Si on modifie le premier ou unique pitch, on synchronise le midiPitch principal
-      if (keyIdx === 0) {
-        note.midiPitch = newPitch;
-      }
+      if (keyIdx === 0) note.midiPitch = newPitch;
     }
+  }
 
+  _transposeMultiple(semitones) {
+    const targets = this.selectedNoteIds
+      .map(id => this._findById(id))
+      .filter(f => f && !f.note.isRest);
+    if (targets.length === 0) return;
+    this._pushHistory();
+    targets.forEach(f => this._transposeOne(f, semitones, 0));
     this._render();
-    this._afterEdit(note);
+    this._updatePropsPanel({ isMulti: true, count: targets.length });
+    this._updateUndoRedo();
   }
 
   /**
@@ -196,79 +323,80 @@ class ScoreEditor {
    * Conserve le même MIDI pitch mais change le nom de note.
    */
   toggleEnharmonic() {
+    if (this.selectedNoteIds && this.selectedNoteIds.length > 1) {
+      this._enharmonicMultiple();
+      return;
+    }
     const found = this._findSelected();
     if (!found || found.note.isRest) return;
-
     this._pushHistory();
-
-    const note = found.note;
-    const keyIdx = this.selectedKeyIdx ?? 0;
-    const keySig = this.scoreData.keySignature || 'C';
-
-    if (note.keys && note.keys.length > keyIdx) {
-      const targetKey = note.keys[keyIdx];
-      const pitch = vexflowKeyToMidi(targetKey);
-
-      // Mapping enharmonique : pour chaque pitch, donner l'alternative
-      const enharmonicMap = {
-        'c#': 'db', 'db': 'c#',
-        'd#': 'eb', 'eb': 'd#',
-        'f#': 'gb', 'gb': 'f#',
-        'g#': 'ab', 'ab': 'g#',
-        'a#': 'bb', 'bb': 'a#',
-      };
-
-      // Extraire le nom de note (sans l'octave)
-      const match = targetKey.match(/^([a-gA-G][#b]?)/i);
-      if (!match) return;
-
-      const noteName = match[1].toLowerCase();
-      const altName = enharmonicMap[noteName];
-
-      if (!altName) {
-        // Pas d'enharmonie disponible (notes sans altération)
-        return;
-      }
-
-      // Extraire l'octave depuis le format VexFlow: "nom/octave" ou "nom/octave:alt"
-      const parts = targetKey.split('/');
-      const octavePart = parts.length >= 2 ? parts[1].split(':')[0] : '4';
-
-      // Déterminer si la note originale avait une altération explicite
-      const hadAccidental = noteName.includes('#') || noteName.includes('b');
-
-      if (hadAccidental) {
-        // La note avait une altération → on reconstruit avec l'altération correcte
-        // Le nom enharmonique (ex: 'ab') porte déjà son bémol natif, donc pas besoin de ':b'
-        // Mais si le nom n'a pas d'altération native (ex: 'c#'), on ajoute ':#'
-        const hasNativeAccidental = altName.includes('#') || altName.includes('b');
-        if (hasNativeAccidental) {
-          note.keys[keyIdx] = `${altName}/${octavePart}`;
-        } else {
-          note.keys[keyIdx] = `${altName}/${octavePart}:#`;
-        }
-      } else {
-        // La note n'avait PAS d'altération (bécarre) → on ajoute ':n' (bécarre explicite)
-        note.keys[keyIdx] = `${altName}/${octavePart}:n`;
-      }
-
-      // Synchroniser le midiPitch principal si c'est la première note
-      if (keyIdx === 0) {
-        note.midiPitch = pitch; // Le pitch MIDI ne change pas !
-      }
-    }
-
+    this._enharmonicOne(found, this.selectedKeyIdx ?? 0);
     this._render();
-    this._afterEdit(note);
+    this._afterEdit(found.note);
+  }
+
+  /** Mutation d'enharmonie d'une seule note ; retourne true si modifiée. */
+  _enharmonicOne(found, keyIdx) {
+    const note = found.note;
+    if (!note.keys || note.keys.length <= keyIdx) return false;
+    const targetKey = note.keys[keyIdx];
+    const pitch = vexflowKeyToMidi(targetKey);
+    const enharmonicMap = {
+      'c#': 'db', 'db': 'c#',
+      'd#': 'eb', 'eb': 'd#',
+      'f#': 'gb', 'gb': 'f#',
+      'g#': 'ab', 'ab': 'g#',
+      'a#': 'bb', 'bb': 'a#',
+    };
+    const match = targetKey.match(/^([a-gA-G][#b]?)/i);
+    if (!match) return false;
+    const noteName = match[1].toLowerCase();
+    const altName = enharmonicMap[noteName];
+    if (!altName) return false;
+    const parts = targetKey.split('/');
+    const octavePart = parts.length >= 2 ? parts[1].split(':')[0] : '4';
+    const hadAccidental = noteName.includes('#') || noteName.includes('b');
+    if (hadAccidental) {
+      const hasNativeAccidental = altName.includes('#') || altName.includes('b');
+      note.keys[keyIdx] = hasNativeAccidental ? `${altName}/${octavePart}` : `${altName}/${octavePart}:#`;
+    } else {
+      note.keys[keyIdx] = `${altName}/${octavePart}:n`;
+    }
+    if (keyIdx === 0) note.midiPitch = pitch; // Le pitch MIDI ne change pas !
+    return true;
+  }
+
+  _enharmonicMultiple() {
+    const targets = this.selectedNoteIds
+      .map(id => this._findById(id))
+      .filter(f => f && !f.note.isRest);
+    if (targets.length === 0) return;
+    this._pushHistory();
+    let changed = 0;
+    targets.forEach(f => { if (this._enharmonicOne(f, 0)) changed++; });
+    if (changed === 0) { this._abortEdit(); return; }
+    this._render();
+    this._updatePropsPanel({ isMulti: true, count: targets.length });
+    this._updateUndoRedo();
   }
 
   /** Change la durée de la note, en ajustant les silences adjacents pour maintenir la cohérence. */
   setDurationSelected(durStr) {
+    if (this.selectedNoteIds && this.selectedNoteIds.length > 1) {
+      this._setDurationMultiple(durStr);
+      return;
+    }
     const found = this._findSelected();
     if (!found) return;
-
+    this.setSelectedDuration(durStr); // la durée appliquée devient celle de la prochaine insertion
     this._pushHistory();
+    this._applyDuration(found, durStr);
+    this._render();
+    this._afterEdit(found.note);
+  }
 
+  /** Mutation de durée d'une seule note (sans historique ni rendu). */
+  _applyDuration(found, durStr) {
     const note    = found.note;
     const hand    = found.hand;
     const oldDur  = note.duration;
@@ -342,17 +470,39 @@ class ScoreEditor {
       });
     }
 
-    this._render();
-    this._afterEdit(note);
   }
 
-  /** Ajoute ou enlève un point à la note. */
+  _setDurationMultiple(durStr) {
+    this.setSelectedDuration(durStr);
+    const targets = this.selectedNoteIds.map(id => this._findById(id)).filter(Boolean);
+    if (targets.length === 0) return;
+    this._pushHistory();
+    // Re-trouver chaque note : les silences insérés/absorbés déplacent les indices.
+    for (const id of [...this.selectedNoteIds]) {
+      const found = this._findById(id);
+      if (found) this._applyDuration(found, durStr);
+    }
+    this._render();
+    this._updatePropsPanel({ isMulti: true, count: targets.length });
+    this._updateUndoRedo();
+  }
+
+  /** Ajoute ou enlève un point à la note (ou à toutes les notes sélectionnées). */
   toggleDotSelected() {
+    if (this.selectedNoteIds && this.selectedNoteIds.length > 1) {
+      this._dotMultiple();
+      return;
+    }
     const found = this._findSelected();
     if (!found) return;
-
     this._pushHistory();
+    this._applyDot(found);
+    this._render();
+    this._afterEdit(found.note);
+  }
 
+  /** Mutation du point d'une seule note (sans historique ni rendu). */
+  _applyDot(found) {
     const note = found.note;
     const oldDur = note.duration;
 
@@ -380,15 +530,46 @@ class ScoreEditor {
       cur += n.duration; 
     });
 
+  }
+
+  _dotMultiple() {
+    const targets = this.selectedNoteIds.map(id => this._findById(id)).filter(Boolean);
+    if (targets.length === 0) return;
+    this._pushHistory();
+    for (const id of [...this.selectedNoteIds]) {
+      const found = this._findById(id);
+      if (found) this._applyDot(found);
+    }
     this._render();
-    this._afterEdit(note);
+    this._updatePropsPanel({ isMulti: true, count: targets.length });
+    this._updateUndoRedo();
   }
 
   /** Assigne la note ou le silence à une main (treble | bass). */
   assignHandSelected(hand) {
+    if (this.selectedNoteIds && this.selectedNoteIds.length > 1) {
+      this._assignHandMultiple(hand);
+      return;
+    }
     const found = this._findSelected();
     if (!found || found.hand === hand) return;
+    const result = this._assignOne(found, hand, true);
+    if (!result) return;
+    const { destinationNote, extractedKey } = result;
+    if (destinationNote) {
+      this.selectedNoteId = destinationNote.id;
+      this.selectedNoteIds = [destinationNote.id];
+      this.selectedKeyIdx = destinationNote.keys.indexOf(extractedKey);
+      if (this.selectedKeyIdx === -1) this.selectedKeyIdx = 0;
+    } else {
+      this.clearSelection();
+    }
+    this._render();
+    this._afterEdit(destinationNote);
+  }
 
+  /** Mutation de changement de main d'une seule note ; retourne {destinationNote, extractedKey} ou null. */
+  _assignOne(found, hand, pushHistory = false) {
     // 1. Identifier la note à déplacer
     const note = found.note;
     const keyIdx = this.selectedKeyIdx ?? 0;
@@ -417,7 +598,7 @@ class ScoreEditor {
 
     let destinationNote = null;
 
-    this._pushHistory();
+    if (pushHistory) this._pushHistory();
 
     // 3. Retirer de la source (laissant un silence si note seule)
     const flatSrc = this._getFlatVoice(found.hand);
@@ -518,27 +699,59 @@ class ScoreEditor {
     });
 
     this.scoreData.measures = newMeasures;
+    return { destinationNote, extractedKey };
+  }
 
-    // 6. Restaurer la sélection
-    if (destinationNote) {
-        this.selectedNoteId = destinationNote.id;
-        this.selectedNoteIds = [destinationNote.id];
-        this.selectedKeyIdx = destinationNote.keys.indexOf(extractedKey);
-        if (this.selectedKeyIdx === -1) this.selectedKeyIdx = 0;
-    } else {
-        this.clearSelection();
+  _assignHandMultiple(hand) {
+    const snapshot = [...this.selectedNoteIds];
+    let last = null;
+    this._pushHistory();
+    for (const id of snapshot) {
+      const found = this._findById(id);
+      if (!found || found.hand === hand) continue;
+      this.selectedKeyIdx = 0;
+      const result = this._assignOne(found, hand, false);
+      if (result) last = result;
     }
-
+    if (!last) { this._abortEdit(); return; }
+    const remaining = snapshot.filter(id => this._findById(id));
+    this.selectedNoteId = last.destinationNote ? last.destinationNote.id : null;
+    this.selectedNoteIds = last.destinationNote && !remaining.includes(last.destinationNote.id)
+      ? [...remaining, last.destinationNote.id] : remaining;
+    this.selectedKeyIdx = last.destinationNote
+      ? Math.max(0, last.destinationNote.keys.indexOf(last.extractedKey))
+      : 0;
     this._render();
-    this._afterEdit(destinationNote);
+    this._updatePropsPanel({ isMulti: true, count: this.selectedNoteIds.length });
+    this._updateUndoRedo();
   }
 
   deleteSelected() {
+    if (this.selectedNoteIds && this.selectedNoteIds.length > 1) {
+      this._deleteMultiple();
+      return;
+    }
     const found = this._findSelected();
     if (!found) return;
-
     this._pushHistory();
+    const result = this._deleteOne(found);
+    if (result === 'abort') { this._abortEdit(); return; }
+    const note = found.note;
+    if (result === 'chord') {
+      this._render();
+      this._afterEdit(note);
+    } else {
+      this.selectedNoteId = null;
+      this.selectedKeyIdx = 0;
+      this._render();
+      this._updatePropsPanel(null);
+      this._updateUndoRedo();
+      if (typeof showToast === 'function') showToast('🗑 Élément supprimé.', 'success');
+    }
+  }
 
+  /** Mutation de suppression d'une seule note ; retourne 'chord' | 'single' | 'abort'. */
+  _deleteOne(found) {
     const note   = found.note;
     const keyIdx = this.selectedKeyIdx ?? 0;
 
@@ -546,8 +759,7 @@ class ScoreEditor {
       // Accord multi-notes → retirer uniquement le notehead cliqué
       note.keys.splice(keyIdx, 1);
       this.selectedKeyIdx = 0;
-      this._render();
-      this._afterEdit(note);
+      return 'chord';
     } else {
       // Note ou Silence seul → supprimer ou remplacer par un silence pour respecter la métrique
       const [num, den] = this.scoreData.timeSignature || [4, 4];
@@ -563,8 +775,7 @@ class ScoreEditor {
         if (note.isRest && Math.abs(currentMeasureDur - beatsPerMeasure) < 0.005) {
            // Si c'est déjà un silence et que la mesure est parfaite (ou sous-pleine), on refuse !
            if (typeof showToast === 'function') showToast('⚠️ Impossible de supprimer ce silence. Il maintient la synchronisation. Changez plutôt sa durée.', 'warning');
-           this._abortEdit();
-           return;
+           return 'abort';
         }
         const amountToPad = Math.min(note.duration, beatsPerMeasure - newMeasureDur);
         const newRests = this._makeRestsForDuration(note.startBeat, amountToPad, found.hand);
@@ -582,13 +793,35 @@ class ScoreEditor {
         cur += n.duration; 
       });
       
-      this.selectedNoteId = null;
-      this.selectedKeyIdx = 0;
-      this._render();
-      this._updatePropsPanel(null);
-      this._updateUndoRedo();
-      if (typeof showToast === 'function') showToast('🗑 Élément supprimé.', 'success');
+      return 'single';
     }
+  }
+
+  _deleteMultiple() {
+    this._pushHistory();
+    let anySingle = false;
+    // Ordre inverse : les indices des notes restantes ne bougent pas.
+    for (const id of [...this.selectedNoteIds].reverse()) {
+      const found = this._findById(id);
+      if (!found) continue;
+      this.selectedKeyIdx = 0;
+      const res = this._deleteOne(found);
+      if (res === 'abort') { this._abortEdit(); return; }
+      if (res === 'single') anySingle = true;
+    }
+    if (anySingle) {
+      this.selectedNoteId = null;
+      this.selectedNoteIds = [];
+      this.selectedKeyIdx = 0;
+    } else {
+      this.selectedNoteIds = this.selectedNoteIds.filter(id => this._findById(id));
+      this.selectedNoteId = this.selectedNoteIds[0] ?? null;
+      this.selectedKeyIdx = 0;
+    }
+    this._render();
+    this._updatePropsPanel(anySingle ? null : (this._findSelected()?.note ?? null));
+    this._updateUndoRedo();
+    if (typeof showToast === 'function') showToast('🗑 Élément supprimé.', 'success');
   }
 
   /* ── Undo / Redo ───────────────────────────────────────────────────── */
@@ -1300,7 +1533,131 @@ class ScoreEditor {
     this.scoreData.totalMeasures = numMeasures;
   }
 
-  insertNoteAfterSelected(isRest) {
+  /**
+   * Si `beat` dépasse la dernière mesure, ajoute un silence de mesure complète
+   * à chaque main plate (à redistribuer ensuite par l'appelant).
+   */
+  _ensureMeasureForBeat(flatTreble, flatBass, beat, beatsPerMeasure) {
+    const endBeat = this.scoreData.totalMeasures * beatsPerMeasure;
+    if (beat < endBeat - 0.005) return;
+    const fill = (flat, hand) => {
+      if (flat.length && flat[flat.length - 1].startBeat >= beat - 0.005) return;
+      const [rest] = this._makeRestsForDuration(beat, beatsPerMeasure, hand);
+      if (rest) flat.push(rest);
+    };
+    fill(flatTreble, 'treble');
+    fill(flatBass, 'bass');
+  }
+
+  /** Décalage d'octave de base (z : −1, m : +1), borné à ±2. */
+  adjustOctave(delta) {
+    this.octaveOffset = Math.max(-2, Math.min(2, (this.octaveOffset || 0) + delta));
+    if (typeof showToast === 'function') {
+      showToast(`🎵 Octave de base : ${4 + this.octaveOffset} (droite) / ${3 + this.octaveOffset} (gauche)`, 'info', 1500);
+    }
+  }
+
+  /** Octave effective pour une main (droite : 4, gauche : 3, + décalage). */
+  _effectiveOctave(hand) {
+    return (hand === 'bass' ? 3 : 4) + (this.octaveOffset || 0);
+  }
+
+  /** Sélectionne toutes les notes et silences (Ctrl+A). */
+  selectAll() {
+    const ids = [];
+    (this.scoreData?.measures || []).forEach(m => {
+      [...(m.treble || []), ...(m.bass || [])].forEach(n => ids.push(n.id));
+    });
+    this.selectIds(ids);
+  }
+
+  /**
+   * Entrée clavier de hauteur : lettre anglo-saxonne a–g (La…Sol),
+   * `Shift` = dièse (uniquement a, c, d, f, g). Insère après la sélection
+   * (main et durée sélectionnées) ou en tête de la main droite sinon.
+   */
+  insertPitch(letter, { sharp = false } = {}) {
+    const PITCH_CLASS = { a: 9, b: 11, c: 0, d: 2, e: 4, f: 5, g: 7 };
+    if (!(letter in PITCH_CLASS)) return false;
+    if (sharp && letter !== 'a' && letter !== 'c' && letter !== 'd' && letter !== 'f' && letter !== 'g') return false;
+    const hand = this.selectedNoteId ? (this._findSelected()?.hand || 'treble') : 'treble';
+    const octave = this._effectiveOctave(hand);
+    const pitch = (octave + 1) * 12 + PITCH_CLASS[letter] + (sharp ? 1 : 0);
+    if (pitch < 21 || pitch > 108) return false;
+    if (this.selectedNoteId) {
+      this.insertNoteAfterSelected(false, pitch);
+    } else {
+      this._insertAtVoiceStart(hand, pitch);
+    }
+    return true;
+  }
+
+  /** Insère un silence (r) à la durée sélectionnée : après la sélection ou en tête. */
+  insertRestKey() {
+    if (this.selectedNoteId) this.insertNoteAfterSelected(true);
+    else this._insertAtVoiceStart('treble', true);
+  }
+
+  /** Insère une note (n) au dernier pitch utilisé. */
+  insertLastPitchNote() {
+    if (this.selectedNoteId) this.insertNoteAfterSelected(false, this.lastPitch ?? 60);
+    else this._insertAtVoiceStart('treble', this.lastPitch ?? 60);
+  }
+
+  /** Insère une note/silence en tête de la voix (beat 0) en remplaçant le premier élément. */
+  _insertAtVoiceStart(hand, pitchOrRest) {
+    if (!this.scoreData) return false;
+    const flatTreble = this._getFlatVoice('treble');
+    const flatBass = this._getFlatVoice('bass');
+    const flatVoice = hand === 'treble' ? flatTreble : flatBass;
+    const durStr = this.selectedDuration || 'q';
+    const durBeats = DUR_TO_BEATS[durStr] ?? 1.0;
+    this._pushHistory();
+    if (!flatVoice.length) {
+      const [bpm] = [this.scoreData.timeSignature[0] * (4.0 / this.scoreData.timeSignature[1])];
+      this._ensureMeasureForBeat(flatTreble, flatBass, 0, bpm);
+      // _ensureMeasureForBeat ne déclenche rien à 0 ; créer un silence de mesure complète :
+      flatTreble.push(this._makeRestsForDuration(0, bpm, 'treble')[0]);
+      flatBass.push(this._makeRestsForDuration(0, bpm, 'bass')[0]);
+    }
+    const isRest = pitchOrRest === true;
+    const newNote = isRest
+      ? {
+          id: generateId(), keys: [getRestKey(durStr, hand)], durationStr: durStr, dots: 0,
+          isRest: true, startBeat: 0, duration: durBeats, midiPitch: null, hand, amplitude: 0,
+        }
+      : {
+          id: generateId(), keys: [midiToVexflowKey(pitchOrRest, this.scoreData.keySignature || 'C')],
+          durationStr: durStr, dots: 0, isRest: false, startBeat: 0, duration: durBeats,
+          midiPitch: pitchOrRest, hand, amplitude: 0.7,
+        };
+    const ok = this._insertNoteIntoVoice(flatVoice, newNote, hand);
+    if (!ok) { this.historyIdx--; this.history.pop(); return false; }
+    const [num, den] = this.scoreData.timeSignature || [4, 4];
+    const bpm = num * (4.0 / den);
+    const newMeasures = [];
+    for (let i = 0; i < this.scoreData.totalMeasures; i++) newMeasures.push({ treble: [], bass: [] });
+    const distribute = (flat, key) => flat.forEach(n => {
+      const mIdx = Math.floor((n.startBeat + 0.005) / bpm);
+      if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx][key].push(n); }
+    });
+    distribute(flatTreble, 'treble');
+    distribute(flatBass, 'bass');
+    this.scoreData.measures = newMeasures;
+    this.scoreData.totalMeasures = newMeasures.length;
+    this._render();
+    if (!isRest) this.lastPitch = pitchOrRest;
+    this.selectedNoteId = newNote.id;
+    this.selectedNoteIds = [newNote.id];
+    this.selectedKeyIdx = 0;
+    this.renderer.highlightNote(this.selectedNoteIds, 0);
+    this._updatePropsPanel(newNote);
+    this._updateUndoRedo();
+    if (typeof showToast === 'function') showToast(isRest ? '➕ Silence inséré !' : '➕ Note inséré !', 'success');
+    return true;
+  }
+
+  insertNoteAfterSelected(isRest, pitchOverride) {
     const found = this._findSelected();
     if (!found) {
       if (typeof showToast === 'function') {
@@ -1321,37 +1678,44 @@ class ScoreEditor {
     const selected = flatVoice[idx];
     const targetStartBeat = selected.startBeat + selected.duration;
     
+    // Durée de l'insertion : celle sélectionnée (boutons Durée / touches w-h-q-8-6), défaut 'q'.
+    const durStr = this.selectedDuration || 'q';
+    const durBeats = DUR_TO_BEATS[durStr] ?? 1.0;
     let newNote;
     if (isRest) {
-      const restKey = getRestKey('q', found.hand, 0);
+      const restKey = getRestKey(durStr, found.hand, 0);
       newNote = {
         id:          generateId(),
         keys:        [restKey],
-        durationStr: 'q',
+        durationStr: durStr,
         dots:        0,
         isRest:      true,
         startBeat:   targetStartBeat,
-        duration:    1.0,
+        duration:    durBeats,
         midiPitch:   null,
         hand:        found.hand,
         amplitude:   0,
       };
     } else {
-      const pitch = selected.isRest ? (found.hand === 'treble' ? 60 : 48) : (selected.midiPitch || 60);
+      const pitch = pitchOverride ?? (selected.isRest ? (found.hand === 'treble' ? 60 : 48) : (selected.midiPitch || 60));
       const keySig = this.scoreData.keySignature || 'C';
       newNote = {
         id:          generateId(),
         keys:        [midiToVexflowKey(pitch, keySig)],
-        durationStr: 'q',
+        durationStr: durStr,
         dots:        0,
         isRest:      false,
         startBeat:   targetStartBeat,
-        duration:    1.0,
+        duration:    durBeats,
         midiPitch:   pitch,
         hand:        found.hand,
         amplitude:   0.7,
       };
     }
+
+    // Fin de partition : créer la mesure cible avant d'y insérer.
+    const [numPre, denPre] = this.scoreData.timeSignature || [4, 4];
+    this._ensureMeasureForBeat(flatTreble, flatBass, targetStartBeat, numPre * (4.0 / denPre));
 
     const success = this._insertNoteIntoVoice(flatVoice, newNote, found.hand);
     if (!success) {
@@ -1368,18 +1732,20 @@ class ScoreEditor {
     }
     flatTreble.forEach(n => {
         const mIdx = Math.floor((n.startBeat + 0.005) / beatsPerMeasure);
-        if (mIdx >= 0 && mIdx < newMeasures.length) newMeasures[mIdx].treble.push(n);
+        if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx].treble.push(n); }
     });
     flatBass.forEach(n => {
         const mIdx = Math.floor((n.startBeat + 0.005) / beatsPerMeasure);
-        if (mIdx >= 0 && mIdx < newMeasures.length) newMeasures[mIdx].bass.push(n);
+        if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx].bass.push(n); }
     });
     this.scoreData.measures = newMeasures;
+    this.scoreData.totalMeasures = newMeasures.length;
     this._render();
 
     this.selectedNoteId = newNote.id;
     this.selectedNoteIds = [newNote.id];
     this.selectedKeyIdx = 0;
+    if (!isRest) this.lastPitch = newNote.midiPitch;
     this.renderer.highlightNote(this.selectedNoteIds, 0);
     this._updatePropsPanel(newNote);
     this._updateUndoRedo();
@@ -1397,17 +1763,43 @@ class ScoreEditor {
       }
       return;
     }
-    this.clipboard = this._clone(found.note);
+    if (this.selectedNoteIds && this.selectedNoteIds.length > 1) {
+      // Multi : tableau trié chronologiquement (mains : droite d'abord, pitch décroissant).
+      this.clipboard = this.selectedNoteIds
+        .map(id => this._findById(id))
+        .filter(Boolean)
+        .sort((a, b) => {
+          if (Math.abs(a.note.startBeat - b.note.startBeat) > 0.01) return a.note.startBeat - b.note.startBeat;
+          if (a.hand !== b.hand) return a.hand === 'treble' ? -1 : 1;
+          return (b.note.midiPitch || 0) - (a.note.midiPitch || 0);
+        })
+        .map(entry => this._clone(entry.note));
+      if (this.clipboard.length > 0 && typeof showToast === 'function') {
+        showToast(`📋 ${this.clipboard.length} éléments copiés !`, 'success');
+      }
+      return;
+    }
+    this.clipboard = [this._clone(found.note)];
     if (typeof showToast === 'function') {
-      showToast(this.clipboard.isRest ? '📋 Silence copié !' : '📋 Note copiée !', 'success');
+      showToast(found.note.isRest ? '📋 Silence copié !' : '📋 Note copiée !', 'success');
     }
   }
 
+  /** Couper (Ctrl+X) : copier la sélection puis la supprimer. */
+  cutSelected() {
+    this.copySelected();
+    this.deleteSelected();
+  }
+
   pasteAfterSelected() {
-    if (!this.clipboard) {
+    if (!this.clipboard || this.clipboard.length === 0) {
       if (typeof showToast === 'function') {
         showToast('⚠️ Presse-papiers vide. Copiez une note/silence d\'abord (Ctrl+C).', 'error');
       }
+      return;
+    }
+    if (Array.isArray(this.clipboard) && this.clipboard.length > 1) {
+      this._pasteMultiple();
       return;
     }
 
@@ -1429,7 +1821,7 @@ class ScoreEditor {
     if (idx === -1) return;
 
     const selected = flatVoice[idx];
-    const pasted = this._clone(this.clipboard);
+    const pasted = this._clone(this.clipboard[0]);
     pasted.id = generateId();
     pasted.hand = found.hand;
     pasted.startBeat = selected.startBeat + selected.duration;
@@ -1437,6 +1829,10 @@ class ScoreEditor {
     if (pasted.isRest) {
       pasted.keys = [getRestKey(pasted.durationStr, found.hand, pasted.dots)];
     }
+
+    // Fin de partition : créer la mesure cible avant d'y coller.
+    const [numPre, denPre] = this.scoreData.timeSignature || [4, 4];
+    this._ensureMeasureForBeat(flatTreble, flatBass, pasted.startBeat, numPre * (4.0 / denPre));
 
     const success = this._insertNoteIntoVoice(flatVoice, pasted, found.hand);
     if (!success) {
@@ -1453,13 +1849,14 @@ class ScoreEditor {
     }
     flatTreble.forEach(n => {
         const mIdx = Math.floor((n.startBeat + 0.005) / beatsPerMeasure);
-        if (mIdx >= 0 && mIdx < newMeasures.length) newMeasures[mIdx].treble.push(n);
+        if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx].treble.push(n); }
     });
     flatBass.forEach(n => {
         const mIdx = Math.floor((n.startBeat + 0.005) / beatsPerMeasure);
-        if (mIdx >= 0 && mIdx < newMeasures.length) newMeasures[mIdx].bass.push(n);
+        if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx].bass.push(n); }
     });
     this.scoreData.measures = newMeasures;
+    this.scoreData.totalMeasures = newMeasures.length;
     this._render();
 
     this.selectedNoteId = pasted.id;
@@ -1472,6 +1869,62 @@ class ScoreEditor {
     if (typeof showToast === 'function') {
       showToast(pasted.isRest ? '📋 Silence collé !' : '📋 Note collé !', 'success');
     }
+  }
+
+  /** Colle le tableau copié après la première note sélectionnée, offsets relatifs préservés. */
+  _pasteMultiple() {
+    const anchor = this._findSelected();
+    if (!anchor) {
+      if (typeof showToast === 'function') {
+        showToast('⚠️ Sélectionnez une note ou un silence pour coller après.', 'error');
+      }
+      return;
+    }
+    const entries = this.clipboard;
+    if (!entries || entries.length === 0) return;
+    const flatTreble = this._getFlatVoice('treble');
+    const flatBass = this._getFlatVoice('bass');
+    const flatVoice = anchor.hand === 'treble' ? flatTreble : flatBass;
+    const baseBeat = anchor.note.startBeat + anchor.note.duration;
+    const firstStart = entries[0].startBeat;
+    const [numPre, denPre] = this.scoreData.timeSignature || [4, 4];
+    const bpmPre = numPre * (4.0 / denPre);
+    this._pushHistory();
+    const pastedIds = [];
+    for (const entry of entries) {
+      const pasted = this._clone(entry);
+      pasted.id = generateId();
+      pasted.hand = anchor.hand;
+      pasted.startBeat = baseBeat + (entry.startBeat - firstStart);
+      if (pasted.isRest) pasted.keys = [getRestKey(pasted.durationStr, anchor.hand, pasted.dots)];
+      this._ensureMeasureForBeat(flatTreble, flatBass, pasted.startBeat, bpmPre);
+      if (!this._insertNoteIntoVoice(flatVoice, pasted, anchor.hand)) {
+        this.historyIdx--; this.history.pop(); return;
+      }
+      if (flatVoice.includes(pasted)) pastedIds.push(pasted.id);
+    }
+    const [num, den] = this.scoreData.timeSignature || [4, 4];
+    const beatsPerMeasure = num * (4.0 / den);
+    const newMeasures = [];
+    for (let i = 0; i < this.scoreData.totalMeasures; i++) newMeasures.push({ treble: [], bass: [] });
+    const distribute = (flat, key) => flat.forEach(n => {
+      const mIdx = Math.floor((n.startBeat + 0.005) / beatsPerMeasure);
+      if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx][key].push(n); }
+    });
+    distribute(flatTreble, 'treble');
+    distribute(flatBass, 'bass');
+    this.scoreData.measures = newMeasures;
+    this.scoreData.totalMeasures = newMeasures.length;
+    this._render();
+    if (pastedIds.length > 0) {
+      this.selectedNoteId = pastedIds[pastedIds.length - 1];
+      this.selectedNoteIds = pastedIds;
+      this.selectedKeyIdx = 0;
+      this.renderer.highlightNote(this.selectedNoteIds, 0);
+      this._updatePropsPanel({ isMulti: true, count: pastedIds.length });
+    }
+    this._updateUndoRedo();
+    if (typeof showToast === 'function') showToast(`📋 ${entries.length} éléments collés !`, 'success');
   }
 
   /**
@@ -1645,13 +2098,14 @@ Object.assign(ScoreEditor.prototype, {
     }
     flatTreble.forEach(n => {
         const mIdx = Math.floor((n.startBeat + 0.005) / beatsPerMeasure);
-        if (mIdx >= 0 && mIdx < newMeasures.length) newMeasures[mIdx].treble.push(n);
+        if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx].treble.push(n); }
     });
     flatBass.forEach(n => {
         const mIdx = Math.floor((n.startBeat + 0.005) / beatsPerMeasure);
-        if (mIdx >= 0 && mIdx < newMeasures.length) newMeasures[mIdx].bass.push(n);
+        if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx].bass.push(n); }
     });
     this.scoreData.measures = newMeasures;
+    this.scoreData.totalMeasures = newMeasures.length;
 
     this._render();
     this.selectedNoteId  = note.id;
@@ -1740,13 +2194,14 @@ Object.assign(ScoreEditor.prototype, {
     }
     flatTreble.forEach(n => {
         const mIdx = Math.floor((n.startBeat + 0.005) / beatsPerMeasure);
-        if (mIdx >= 0 && mIdx < newMeasures.length) newMeasures[mIdx].treble.push(n);
+        if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx].treble.push(n); }
     });
     flatBass.forEach(n => {
         const mIdx = Math.floor((n.startBeat + 0.005) / beatsPerMeasure);
-        if (mIdx >= 0 && mIdx < newMeasures.length) newMeasures[mIdx].bass.push(n);
+        if (mIdx >= 0) { while (newMeasures.length <= mIdx) newMeasures.push({ treble: [], bass: [] }); newMeasures[mIdx].bass.push(n); }
     });
     this.scoreData.measures = newMeasures;
+    this.scoreData.totalMeasures = newMeasures.length;
 
     this._render();
     this.renderer.highlightNote(this.selectedNoteIds, 0);

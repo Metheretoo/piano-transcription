@@ -888,6 +888,97 @@ class ScoreRenderer {
   }
 
   /**
+   * Sélection par marquee : drag à partir du fond du SVG (hors notehead).
+   * Au relâchement, toutes les notes dont la bounding box intersecte le
+   * rectangle deviennent sélectionnées (Ctrl = ajout). Un clic simple sur le
+   * fond (sans déplacement) conserve le comportement historique.
+   */
+  enableMarquee(editorRef) {
+    let start = null;
+    let rectEl = null;
+    let moved = false;
+    let additive = false;
+
+    const getSvg = () => this.container.querySelector('svg');
+    const toSvg = (clientX, clientY) => {
+      const svg = getSvg();
+      if (!svg) return null;
+      const svgRect = svg.getBoundingClientRect();
+      const vb = svg.viewBox?.baseVal;
+      const scaleX = vb && vb.width > 0 ? vb.width / svgRect.width : 1;
+      const scaleY = vb && vb.height > 0 ? vb.height / svgRect.height : 1;
+      return { x: (clientX - svgRect.left) * scaleX, y: (clientY - svgRect.top) * scaleY };
+    };
+    const hitsNotehead = (target) => {
+      let walker = target;
+      while (walker && walker !== this.container) {
+        const id = walker.getAttribute?.('id');
+        if (id) {
+          let cleanId = id;
+          while (cleanId.startsWith('vf-')) cleanId = cleanId.substring(3);
+          if (this.noteMap.has(cleanId)) return true;
+        }
+        walker = walker.parentNode;
+      }
+      return false;
+    };
+
+    this.container.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || hitsNotehead(e.target)) return; // le drag & drop prend le relais sur un notehead
+      const p = toSvg(e.clientX, e.clientY);
+      if (!p) return;
+      start = p;
+      moved = false;
+      additive = !!(e.ctrlKey || e.metaKey);
+      const svg = getSvg();
+      if (svg) {
+        rectEl = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rectEl.setAttribute('class', 'marquee-rect');
+        rectEl.setAttribute('x', p.x);
+        rectEl.setAttribute('y', p.y);
+        rectEl.setAttribute('width', 0);
+        rectEl.setAttribute('height', 0);
+        rectEl.setAttribute('pointer-events', 'none');
+        svg.appendChild(rectEl);
+      }
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (!start || !rectEl) return;
+      const p = toSvg(e.clientX, e.clientY);
+      if (!p) return;
+      if (Math.hypot(p.x - start.x, p.y - start.y) > 4) moved = true;
+      rectEl.setAttribute('x', Math.min(start.x, p.x));
+      rectEl.setAttribute('y', Math.min(start.y, p.y));
+      rectEl.setAttribute('width', Math.abs(p.x - start.x));
+      rectEl.setAttribute('height', Math.abs(p.y - start.y));
+    });
+
+    document.addEventListener('mouseup', (e) => {
+      if (!start) return;
+      const end = toSvg(e.clientX, e.clientY);
+      const rect = rectEl ? {
+        x1: Math.min(start.x, end?.x ?? start.x), x2: Math.max(start.x, end?.x ?? start.x),
+        y1: Math.min(start.y, end?.y ?? start.y), y2: Math.max(start.y, end?.y ?? start.y),
+      } : null;
+      if (rectEl) { rectEl.remove(); rectEl = null; }
+      start = null;
+      if (!moved || !rect || !editorRef || typeof editorRef.selectIds !== 'function') return;
+      // Empêcher le « click » suivant (qui suit le mouseup) de désélectionner.
+      this._suppressNextClick = true;
+      const ids = [];
+      this.noteMap.forEach((info, id) => {
+        if (!info.bb) return;
+        if (rect.x1 <= info.bb.x + info.bb.w && rect.x2 >= info.bb.x &&
+            rect.y1 <= info.bb.y + info.bb.h && rect.y2 >= info.bb.y) {
+          ids.push(id);
+        }
+      });
+      editorRef.selectIds(ids, { additive });
+    });
+  }
+
+  /**
    * Retourne la note/silence la plus proche de (svgX, svgY) dans la noteMap,
    * en excluant la note en cours de drag (excludeId).
    */
@@ -1003,6 +1094,8 @@ class ScoreRenderer {
 
     ['click', 'contextmenu'].forEach(evtType => {
       svg.addEventListener(evtType, (e) => {
+        // Marquee : le « click » qui suit le mouseup ne doit pas désélectionner.
+        if (evtType === 'click' && this._suppressNextClick) { this._suppressNextClick = false; return; }
         if (evtType === 'contextmenu') e.preventDefault();
 
       // Recherche de l'ID de note en remontant le DOM depuis la cible du clic
