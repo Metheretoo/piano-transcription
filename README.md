@@ -1,3 +1,5 @@
+Release windows : https://github.com/Metheretoo/piano-transcription/releases/tag/audioscore
+
 # Audio2Score — Transcription Audio → Partition Piano
 
 Application locale et open source pour convertir un fichier audio (MP3, WAV, FLAC) en partition de piano (clé de Sol + clé de Fa), avec édition interactive et lecture locale.
