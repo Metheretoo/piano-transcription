@@ -6,11 +6,19 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+outputs/
+uploads/
 *.whl
 
 # Virtual Environment
 venv/
 .venv/
+# Checkpoints MT3 (téléchargés au premier usage, ~874 Mo, hors dépôt)
+.mt3_checkpoints/
+# Modèles MSST / BS-RoFormer (config + checkpoint ~527 Mo, hors dépôt)
+backend/msst_models/
+# Dépôt ZFTurbo cloné (branche main, non installé) pour DeFormer / Stem Fission
+backend/msst_repo/
 
 # Environment variables
 .env

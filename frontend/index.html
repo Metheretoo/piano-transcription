@@ -10,7 +10,7 @@
   <!--  <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />-->
-  <link rel="stylesheet" href="/css/style.css?v=13" />
+  <link rel="stylesheet" href="/css/style.css?v=19" />
 </head>
 
 <body>
@@ -61,14 +61,30 @@
         <span class="btn-icon">▶</span> Transcrire
       </button>
 
-      <button id="btn-blank-editor" class="btn btn-secondary btn-blank-editor" type="button"
-        title="Ouvrir directement l'éditeur avec une partition vierge (5 systèmes × 4 mesures), sans transcription">
-        <span class="btn-icon">✏️</span> Éditeur vierge
-      </button>
+      <!-- Sélecteur de mode : dépôt en haut, options en bas.
+           « Éditeur vierge » est une action immédiate, pas un mode. -->
+      <div class="mode-selector" role="radiogroup" aria-label="Mode">
+        <button type="button" class="mode-btn" data-mode="vierge" aria-pressed="false"
+          title="Ouvrir directement l'éditeur avec une partition vierge (5 systèmes × 4 mesures), sans transcription">
+          <span class="btn-icon">✏️</span> Éditeur vierge
+        </button>
+        <button type="button" class="mode-btn" data-mode="piano" aria-pressed="false"
+          title="Rester sur cette vue et ouvrir les paramètres et options de transcription du piano">
+          <span class="btn-icon">🎹</span> Transcription piano
+        </button>
+        <button type="button" class="mode-btn" data-mode="orchestre" aria-pressed="false"
+          title="Rester sur cette vue et ouvrir les paramètres et options de transcription (filtres orchestre à venir)">
+          <span class="btn-icon">🎻</span> Transcription orchestre
+        </button>
+        <button type="button" class="mode-btn" data-mode="spectrale" aria-pressed="false"
+          title="Rester sur cette vue et ouvrir les options d'analyse spectrale (à créer)">
+          <span class="btn-icon">📊</span> Analyse spectrale
+        </button>
+      </div>
 
-      <!-- Paramètres -->
-      <div class="settings-card">
-        <h2 class="settings-title">⚙️ Paramètres et Options de transcription</h2>
+      <!-- Paramètres : fermés au démarrage, ouverts par le mode sélectionné -->
+      <details id="settings-details" class="settings-card settings-details">
+        <summary class="settings-title">⚙️ Paramètres et Options de transcription</summary>
 
         <!-- === Presets / Modes de qualité === -->
         <div class="presets-container">
@@ -83,8 +99,8 @@
           </div>
         </div>
 
-        <!-- Collapsible Advanced Settings -->
-        <details class="advanced-settings-details" open>
+        <!-- Collapsible Advanced Settings : fermé au démarrage, ouvert par piano / orchestre -->
+        <details id="transcription-details" class="advanced-settings-details">
           <summary class="advanced-settings-summary">🔧 Options de transcription avancées</summary>
 
           <div class="advanced-settings-grid">
@@ -418,6 +434,30 @@
           </div>
         </details>
 
+        <!-- Options d'analyse spectrale : fermé au démarrage, ouvert par « Analyse spectrale » -->
+        <details id="spectral-details" class="spectral-settings-details">
+          <summary class="spectral-settings-summary">📊 Options d'analyse spectrale</summary>
+
+          <div class="advanced-settings-grid">
+            <div class="setting-item">
+              <label for="spectral-separator" class="setting-label">Séparateur</label>
+              <select id="spectral-separator" class="input-field select-field" aria-label="Séparateur audio">
+                <option value="bs_roformer" selected>BS-RoFormer (4 stems, basse bien séparée)</option>
+                <option value="deformer">DeFormer (12 stems, par signature)</option>
+                <option value="stem_fission">Stem Fission (4 stems, timbre)</option>
+                <option value="htdemucs_6s">Demucs 6s (6 stems, + guitare/piano)</option>
+                <option value="htdemucs">Demucs (4 stems, rapide)</option>
+              </select>
+              <small class="setting-hint">Stems séparés par le modèle choisi, puis classification YourMT3. BS-RoFormer et DeFormer sont ~10× plus lents sur CPU que Demucs.</small>
+            </div>
+            <div class="setting-item">
+              <label for="spectral-max-duration" class="setting-label">Durée analysée (s)</label>
+              <input type="number" id="spectral-max-duration" class="input-field" value="60" min="5" max="600" />
+              <small class="setting-hint">0 = fichier complet. 60 s par défaut (aperçu rapide).</small>
+            </div>
+          </div>
+        </details>
+
         <!-- Affichage de la partition (togglable sans re-transcrire) — HORS advanced settings -->
         <div class="setting-item show-before-score" style="display: none;" title="Affiche/masque les annotations de la partition sans avoir besoin de relancer la transcription.">
           <span class="setting-label">🎼 Affichage de la partition</span>
@@ -436,7 +476,7 @@
             </label>
           </div>
         </div>
-      </div>
+      </details>
     </section>
 
     <!-- ══ CHARGEMENT ═══════════════════════════════════════════════════════ -->
@@ -657,6 +697,41 @@
 
     </section>
 
+    <!-- ══ SECTION ANALYSE SPECTRALE ═══════════════════════════════════════ -->
+    <section id="spectral-section" class="section spectral-section hidden">
+      <div class="spectral-header">
+        <h2>📊 Analyse spectrale</h2>
+        <span class="spectral-meta" id="spectral-meta"></span>
+        <button id="btn-spectral-new" class="tool-btn" title="Nouveau fichier">↩ Nouveau</button>
+      </div>
+
+      <div class="spectral-player" id="spectral-player">
+        <button id="btn-spectral-play" class="spectral-player-btn" type="button" title="Lecture / Pause des stems inclus">▶</button>
+        <button id="btn-spectral-stop" class="spectral-player-btn" type="button" title="Arrêter et revenir au début">⏹</button>
+        <div class="spectral-progress" id="spectral-progress" role="slider" aria-label="Avancement de la lecture">
+          <div class="spectral-progress-fill" id="spectral-progress-fill"></div>
+        </div>
+        <span class="spectral-time" id="spectral-time">0:00 / 0:00</span>
+      </div>
+
+      <div class="spectral-grid">
+        <div class="spectral-notes-col">
+          <div class="spectral-card">
+            <h3 class="spectral-card-title">🎹 Notes détectées (YourMT3)</h3>
+            <div class="spectral-canvas-wrap" id="spectral-pianoroll-wrap">
+              <canvas id="spectral-pianoroll" class="pianoroll-canvas"></canvas>
+              <div class="spectral-playhead"></div>
+            </div>
+            <div class="spectral-legend" id="spectral-legend"></div>
+            <p class="spectral-legend-hint">YourMT3 découpe l'audio en segments de ~2 s avec recouvrement :
+              les premières secondes (intro calme) peuvent rester vides. Les spectrogrammes de droite
+              sont la référence temporelle.</p>
+          </div>
+        </div>
+        <div id="spectral-stems" class="spectral-stems-col"></div>
+      </div>
+    </section>
+
   </main>
 
   <!-- ══ Toast notifications ═══════════════════════════════════════════════════ -->
@@ -668,7 +743,8 @@
 <script src="/js/renderer.js?v=40"></script>
 <script src="/js/editor.js?v=23"></script>
   <script src="/js/ScorePlayer.js?v=15"></script>
-<script src="/js/app.js?v=28"></script>
+<script src="/js/spectral.js?v=5"></script>
+<script src="/js/app.js?v=30"></script>
 
 </body>
 

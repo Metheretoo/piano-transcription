@@ -51,6 +51,31 @@ def check_package(name, min_version=None):
         return result
 
 
+def _madmom_importable():
+    """Teste l'import réel de madmom avec les monkey-patches numpy (cf. tempo_map.py).
+
+    numpy >= 1.24 a supprimé np.float/np.int, mais madmom fonctionne de toute
+    façon une fois les alias restaurés — d'où un test par import plutôt que
+    par heuristique de version.
+    """
+    try:
+        import numpy as np
+        if not hasattr(np, 'float'):
+            np.float = float
+        if not hasattr(np, 'bool'):
+            np.bool = np.bool_
+        if not hasattr(np, 'complex'):
+            np.complex = complex
+        if not hasattr(np, 'object'):
+            np.object = object
+        if not hasattr(np, 'int'):
+            np.int = int
+        from madmom.features.beats import RNNBeatProcessor  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 def check_numpy_madmom_compatibility():
     """Vérifie la compatibilité numpy/madmom (np.float/np.int supprimés en numpy 1.24+).
     
@@ -74,11 +99,16 @@ def check_numpy_madmom_compatibility():
         result['numpy_version'] = ver
         v = tuple(int(x) for x in ver.split('.'))
         
-        # numpy >= 1.24 supprime np.float/np.int
+        # numpy >= 1.24 supprime np.float/np.int, mais madmom fonctionne de
+        # toute façon grâce aux monkey-patches (voir tempo_map.py) : on
+        # vérifie donc par import réel plutôt que par heuristique de version.
         if v[0] >= 2 or (v[0] == 1 and v[1] >= 24):
-            result['compatible'] = False
-            result['error'] = 'numpy >= 1.24 est incompatible avec madmom (np.float/np.int supprimés)'
-            result['fix_command'] = "pip install 'numpy>=1.23,<1.27' && pip install --force-reinstall madmom"
+            if _madmom_importable():
+                result['compatible'] = True
+            else:
+                result['compatible'] = False
+                result['error'] = 'numpy >= 1.24 est incompatible avec madmom (np.float/np.int supprimés)'
+                result['fix_command'] = "pip install 'numpy>=1.23,<1.27' && pip install --force-reinstall madmom"
         elif v[0] == 1 and v[1] < 23:
             result['compatible'] = False
             result['error'] = 'numpy < 1.23 est trop vieux pour madmom'
@@ -187,7 +217,9 @@ def check_all():
     if result['critical'].get('compatible') is False:
         result['overall_ok'] = False
         result['errors'].append(result['critical']['error'])
-        if result['critical'].get('fix_command'):
+        # En mode gelé (PyInstaller), pas de pip : la « correction » n'est
+        # qu'un indice pour l'installation de développement.
+        if result['critical'].get('fix_command') and not getattr(sys, 'frozen', False):
             result['warnings'].append(f"Correction: {result['critical']['fix_command']}")
     
     # Dépendances
@@ -198,6 +230,15 @@ def check_all():
         ('pretty_midi', None),
         ('piano_transcription_inference', None),
         ('basic_pitch', None),
+        ('transkun', None),
+        ('demucs', None),
+        ('madmom', None),
+        ('torch', None),
+        ('waitress', None),
+        ('fastapi', None),
+        ('pydantic', None),
+        ('mt3_infer', None),
+        ('msst', None),
         ('flask', None),
         ('flask_cors', None),
     ]

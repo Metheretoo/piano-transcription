@@ -87,11 +87,27 @@ def main(argv=None):
 
     import webbrowser
     import threading
+    import urllib.request
     import app as app_module  # noqa: F401  (initialise le pipeline)
     from waitress import serve
-    # Ouvrir le navigateur une fois le serveur prêt à écouter (sinon
-    # « connexion refusée » jusqu'à F5 : l'import prend ~3 s).
-    threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+
+    def _open_browser_when_ready():
+        # Ouvrir le navigateur dès que /api/health répond (évite la course
+        # « connexion refusée » jusqu'à F5 : serve() lie le socket juste après).
+        for _ in range(40):  # ~10 s max
+            try:
+                with urllib.request.urlopen(
+                    f'http://127.0.0.1:{port}/api/health', timeout=1
+                ) as resp:
+                    if resp.status == 200:
+                        webbrowser.open(url)
+                        return
+            except Exception:
+                pass
+            threading.Event().wait(0.25)
+        webbrowser.open(url)
+
+    threading.Thread(target=_open_browser_when_ready, daemon=True).start()
     print(f'🎵 AudioScore — http://localhost:{port} (Ctrl+C pour arrêter)')
     serve(app_module.app, host=host, port=port, threads=4)
     return 0

@@ -1,6 +1,7 @@
 """audio-to-sheet music v3 — API Flask avec Pydantic validation + SSE async"""
 import os
 import sys
+import shutil
 import uuid
 import tempfile
 import json
@@ -256,6 +257,9 @@ from queue import Queue
 # Stockage des jobs
 _transcription_jobs = {}  # job_id -> {'status': str, 'result': dict, 'error': str, 'progress': float, 'message': str, 'step': str, 'created_at': float}
 _jobs_lock = __import__('threading').Lock()
+# Stems Demucs conservés pour la lecture (analyse spectrale) : job_id -> {'dir', 'paths'}
+_spectral_stems = {}
+_spectral_lock = __import__('threading').Lock()
 
 # Stockage des queues SSE par job (pour streaming)
 _sse_queues = {}  # job_id -> Queue
@@ -600,6 +604,67 @@ def transcribe():
         return jsonify({'error': f'Transcription failed: {str(e)}'}), 500
 
 
+@app.route('/api/spectral', methods=['POST'])
+def spectral():
+    """Analyse spectrale : stems Demucs (4) + classification YourMT3.
+
+    Accepte 'file' ou 'audio' (comme /api/transcribe) et `max_duration`
+    (défaut 60 s, 0 = fichier complet). Réponse synchrone : spectrogramme
+    mel par stem et notes par instrument (voir backend/spectral.py).
+    """
+    if 'file' not in request.files and 'audio' not in request.files:
+        return jsonify({'error': 'No file provided'}), 400
+
+    file = request.files.get('file') or request.files.get('audio')
+    if file.filename == '':
+        return jsonify({'error': 'No file selected'}), 400
+    if not allowed_file(file.filename):
+        return jsonify({
+            'error': f'Invalid file type. Allowed types: {", ".join(ALLOWED_EXTENSIONS)}'
+        }), 400
+
+    try:
+        max_duration = float(request.form.get('max_duration', 60) or 60)
+    except (TypeError, ValueError):
+        max_duration = 60.0
+    max_duration = max(0.0, min(600.0, max_duration))
+    separator = request.form.get('separator', 'bs_roformer')
+    if separator not in ('bs_roformer', 'htdemucs', 'htdemucs_6s', 'deformer', 'stem_fission'):
+        separator = 'bs_roformer'
+
+    upload_dir = get_temp_dir('spectral_')
+    input_path = os.path.join(upload_dir, file.filename)
+    try:
+        file.save(input_path)
+        from spectral import analyze_spectral
+        result, out_dir, stem_paths, stem_names = analyze_spectral(
+            input_path, max_duration=max_duration, keep_dir=True, separator=separator)
+        job_id = str(uuid.uuid4())[:8]
+        with _spectral_lock:
+            for old_id, old in list(_spectral_stems.items()):
+                shutil.rmtree(old['dir'], ignore_errors=True)
+                _spectral_stems.pop(old_id, None)
+            _spectral_stems[job_id] = {'dir': out_dir, 'paths': stem_paths, 'stems': stem_names}
+        result['jobId'] = job_id
+        result['file_name'] = os.path.basename(file.filename)
+        return jsonify(result), 200
+    except Exception as e:
+        logger.exception("[SPECTRAL] Échec de l'analyse spectrale :")
+        return jsonify({'error': f'Analyse spectrale échouée : {str(e)}'}), 500
+    finally:
+        shutil.rmtree(upload_dir, ignore_errors=True)
+
+
+@app.route('/api/spectral-stem/<job_id>/<stem>', methods=['GET'])
+def spectral_stem(job_id, stem):
+    """Lit un stem conservé (lecture des pistes, analyse spectrale)."""
+    with _spectral_lock:
+        entry = _spectral_stems.get(job_id)
+    if not entry or stem not in entry.get('stems', ()) or stem not in entry['paths']:
+        return jsonify({'error': 'Stem introuvable'}), 404
+    return send_file(entry['paths'][stem], mimetype='audio/wav', conditional=True)
+
+
 @app.route('/api/transcribe-progress/<job_id>', methods=['GET'])
 def transcribe_progress(job_id):
     """Endpoint SSE pour la progression de transcription.
@@ -928,6 +993,7 @@ if __name__ == '__main__':
     print("   GET    /api/health          - Health check")
     print("   GET    /api/device-info     - Device info")
     print("   POST   /api/transcribe      - Transcription audio")
+    print("   POST   /api/spectral        - Analyse spectrale (Demucs + YourMT3)")
     print("   POST   /api/cleanup         - Cleanup temp files")
     print("   POST   /api/export-midi     - Export MIDI")
     print("   POST   /api/export-musicxml - Export MusicXML")

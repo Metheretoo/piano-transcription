@@ -41,6 +41,7 @@ document.addEventListener('DOMContentLoaded', () => {
   editor = new ScoreEditor(renderer);
 
   initUploadZone();
+  initModeSelector();
   initThresholdSlider();
   initAdaptiveThresholdSlider();
   initTranscriptionOptions();
@@ -142,11 +143,8 @@ function initUploadZone() {
 
   transBtn.addEventListener('click', () => {
     if (!selectedFile) return;
-    startTranscription(selectedFile);
-  });
-
-  document.getElementById('btn-blank-editor')?.addEventListener('click', () => {
-    openBlankEditor();
+    if (activeMode === 'spectrale') runSpectralAnalysis(selectedFile);
+    else startTranscription(selectedFile);
   });
 
   document.getElementById('btn-new-upload')?.addEventListener('click', () => {
@@ -164,6 +162,7 @@ function initUploadZone() {
     }
     updateProgress(0);
     showSection('upload');
+    resetModeState();
     selectedFile = null;
     fileInput.value = '';
     filenameEl.textContent = 'Aucun fichier sélectionné';
@@ -190,6 +189,82 @@ function initUploadZone() {
     const displaySettings = document.querySelector('.show-before-score');
     if (displaySettings) displaySettings.style.display = 'none';
   });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Sélecteur de mode (4 options, dépôt en haut / options en bas)
+
+   Au démarrage, tout est fermé et aucun mode n'est actif.
+   - « Éditeur vierge » est une action immédiate, pas un mode : il n'ouvre
+     ni ne ferme rien, il envoie directement à l'éditeur.
+   - Les trois autres restent sur la vue d'accueil et ouvrent la partie
+     ⚙️ ; le mode détermine quel sous-bloc est ouvert :
+       piano / orchestre → « Options de transcription avancées »
+       spectrale         → « Options d'analyse spectrale »
+   ═══════════════════════════════════════════════════════════════════════════ */
+let activeMode = null;
+
+function setMode(mode) {
+  const modeBtns = document.querySelectorAll('.mode-btn');
+  const settingsDetails = document.getElementById('settings-details');
+  const transcriptionDetails = document.getElementById('transcription-details');
+  const spectralDetails = document.getElementById('spectral-details');
+
+  if (mode === 'vierge') {
+    // Action immédiate, sans état de mode : on ne touche pas aux `open`.
+    modeBtns.forEach(btn => {
+      btn.classList.remove('active');
+      btn.setAttribute('aria-pressed', 'false');
+    });
+    activeMode = null;
+    const transBtn = document.getElementById('btn-transcribe');
+    if (transBtn) transBtn.innerHTML = '<span class="btn-icon">▶</span> Transcrire';
+    openBlankEditor();
+    return;
+  }
+
+  if (!['piano', 'orchestre', 'spectrale'].includes(mode)) return;
+
+  activeMode = mode;
+  modeBtns.forEach(btn => {
+    const isActive = btn.dataset.mode === mode;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  });
+
+  if (settingsDetails) settingsDetails.open = true;
+  if (transcriptionDetails) transcriptionDetails.open = (mode === 'piano' || mode === 'orchestre');
+  if (spectralDetails) spectralDetails.open = (mode === 'spectrale');
+  const transBtn = document.getElementById('btn-transcribe');
+  if (transBtn) {
+    transBtn.innerHTML = mode === 'spectrale'
+      ? '<span class="btn-icon">📊</span> Analyser le spectre'
+      : '<span class="btn-icon">▶</span> Transcrire';
+  }
+}
+
+/* Retour à l'état initial : aucun mode actif, tout replié. */
+function resetModeState() {
+  activeMode = null;
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.classList.remove('active');
+    btn.setAttribute('aria-pressed', 'false');
+  });
+  const settingsDetails = document.getElementById('settings-details');
+  const transcriptionDetails = document.getElementById('transcription-details');
+  const spectralDetails = document.getElementById('spectral-details');
+  if (settingsDetails) settingsDetails.open = false;
+  if (transcriptionDetails) transcriptionDetails.open = false;
+  if (spectralDetails) spectralDetails.open = false;
+  const transBtn = document.getElementById('btn-transcribe');
+  if (transBtn) transBtn.innerHTML = '<span class="btn-icon">▶</span> Transcrire';
+}
+
+function initModeSelector() {
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+  resetModeState();
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1694,9 +1769,11 @@ function showSection(name) {
   document.getElementById('upload-section')?.classList.toggle('hidden', name !== 'upload');
   document.getElementById('loading-section')?.classList.toggle('hidden', name !== 'loading');
   document.getElementById('score-section')?.classList.toggle('hidden', name !== 'score');
+  document.getElementById('spectral-section')?.classList.toggle('hidden', name !== 'spectral');
 }
 
 function getVisibleSection() {
+  if (!document.getElementById('spectral-section')?.classList.contains('hidden')) return 'spectral';
   if (!document.getElementById('score-section')?.classList.contains('hidden')) return 'score';
   if (!document.getElementById('loading-section')?.classList.contains('hidden')) return 'loading';
   return 'upload';

@@ -1,3 +1,5 @@
+Release windows : https://github.com/Metheretoo/piano-transcription/releases/tag/audioscore
+
 # Audio2Score — Transcription Audio → Partition Piano
 
 Application locale et open source pour convertir un fichier audio (MP3, WAV, FLAC) en partition de piano (clé de Sol + clé de Fa), avec édition interactive et lecture locale.
@@ -11,9 +13,11 @@ Application locale et open source pour convertir un fichier audio (MP3, WAV, FLA
 
 ## ✅ Prérequis
 
-- **Python 3.9 ou supérieur** — [télécharger](https://python.org)
-- **Connexion Internet** uniquement pour la **première installation** (dépendances Python)
-- **Espace disque** : ~5-10 Go (modèles IA + dépendances)
+- **Python 3.10 ou supérieur** — [télécharger](https://python.org) (la vérification accepte 3.9, mais `madmom` n'est patché que pour 3.10+ ; voir `backend/setup.py`)
+- **ffmpeg** — requis pour la lecture MP3 (voir `backend/requirements.txt`)
+- **Connexion Internet** uniquement pour la **première installation** (dépendances Python et téléchargement des poids des modèles)
+- **Espace disque** : ~5-10 Go (modèles IA + dépendances, dont ~874 Mo de checkpoints MT3 et ~527 Mo de modèles MSST)
+- **GPU optionnel** : Intel ARC (XPU, natif dans PyTorch), NVIDIA CUDA ou CPU (plus lent)
 
 > ⚠️ Si Python n'est pas dans le PATH Windows, cochez « Add Python to PATH » lors de l'installation.
 
@@ -25,30 +29,29 @@ Application locale et open source pour convertir un fichier audio (MP3, WAV, FLA
 
 Double-cliquez sur **`Lanceur test.bat`** (à la racine du projet `audio-to-sheet/`).
 
-Le script va automatiquement :
-1. Vérifier Python
-2. Activer l'environnement virtuel (`venv/`)
-3. Vérifier et installer les dépendances
-4. Démarrer le serveur local sur **http://localhost:5000**
+Le script suppose un environnement virtuel **déjà créé et installé** (voir Méthode 2 ou `backend/setup.py`), puis :
+1. Tue une éventuelle instance zombie du serveur
+2. Active l'environnement virtuel (`venv\Scripts\activate.bat`, s'il existe)
+3. Ouvre le navigateur
+4. Démarre le serveur local sur **http://localhost:5000** (`python backend\app.py`, en avant-plan, logs visibles)
 
-> 💡 La première exécution peut prendre **5 à 15 minutes** le temps que les dépendances soient installées.
+> 💡 La première exécution de la Méthode 2 / de `backend/setup.py` peut prendre **5 à 15 minutes** le temps que les dépendances soient installées (ordre critique : `numpy < 1.27` **avant** `madmom`).
 
 ### Méthode 2 : Installation manuelle
 
 ```bash
-# Se placer dans le dossier backend
-cd backend
-
-# Créer et activer l'environnement virtuel
+# À la RACINE du projet (le venv va à la racine, pas dans backend/)
 python -m venv venv
 venv\Scripts\activate
 
-# Installer les dépendances
-pip install -r requirements.txt
+# Installer les dépendances (fichier dans backend/)
+pip install -r backend\requirements.txt
 
 # Démarrer le serveur
-python app.py
+python backend\app.py
 ```
+
+> Alternative ordonnée : `python backend\setup.py` (installe `numpy < 1.27` avant `madmom`, puis patch `madmom` pour Python 3.10+ / numpy 1.26).
 
 ---
 
@@ -61,7 +64,7 @@ python app.py
 
 ### 2. Modes de qualité (presets)
 
-L'application propose 5 presets configurés automatiquement. Voici leur configuration **réelle** telle qu'implémentée dans `frontend/js/app.js` (fonction `applyPreset`) :
+L'application propose 6 presets configurés automatiquement (le défaut initial est **Équilibré**, appliqué au chargement). Voici leur configuration **réelle** telle qu'implémentée dans `frontend/js/app.js` (fonction `applyPreset`) :
 
 | Mode | Transcripteur | Demucs | Quantification | Force d'alignement | Seuil de détection | Rubato | Triolets | Filtrage harmonique | Usage recommandé |
 |------|---------------|--------|----------------|-------------------|-------------|--------|----------|---------------------|------------------|
@@ -70,7 +73,7 @@ L'application propose 5 presets configurés automatiquement. Voici leur configur
 | **Precision** | Piano Transcription | ❌ false | Heavy | 0.90 | 0.33 (sensible) | ✅ | ✅ | transkun-chord | Partitions classiques complexes (Chopin, Debussy...) avec minimum de notes en trop |
 | **Classique** | Piano Transcription | ❌ false | Light | 1.0 | 0.20 (ultra sensible) + Seuil adaptatif ✅ | ✅ | ✅ | classical | Musique classique expressif, arpèges, notes douces — **optimisé pour capter les basses** |
 | **Jazz** | Piano Transcription | ❌ false | Heavy | 0.5 | 0.67 | ❌ | ❌ | off | Morceaux swing ou à rubato, simplification pour la lecture |
-| **Studio** | Piano Transcription | ✅ true | Standard | 0.5 | 0.50 | ❌ | ❌ | off | Enregistrement studio piano solo — **nouveau mode par défaut** |
+| **Studio** | Piano Transcription | ✅ true | Standard | 0.5 | 0.50 | ❌ | ❌ | off | Enregistrement studio piano solo (profil détecté, pas le défaut initial) |
 
 > 💡 **Force d'alignement** : 0.0 = Rythme libre (brut) → 1.0 = Alignement maximal sur le preset de quantification. Pour une mazurka Chopin avec beaucoup de notes en trop, utilisez le preset **Precision** + filtrage **transkun-chord**.
 
@@ -292,6 +295,7 @@ audio-to-sheet/
 │   ├── verovio_export.py         ← Export pour rendu Verovio
 │   ├── _fix_harmonic.py          ← Correctif filtrage harmonique
 │   ├── verify_prerequisites.py   ← Vérification des prérequis
+│   ├── spectral.py               ← Analyse spectrale (stems + YourMT3)
 │   ├── run_hft.py                ← Exécution hFT-Transformer
 │   ├── requirements.txt          ← Dépendances Python
 │   ├── setup.py                  ← Installation
@@ -321,6 +325,7 @@ audio-to-sheet/
 │       ├── app.js                ← Logique principale + lecteur audio
 │       ├── renderer.js           ← Moteur VexFlow (rendu SVG)
 │       ├── editor.js             ← Éditeur interactif
+│       ├── spectral.js           ← Analyse spectrale (piano-roll + stems)
 │       ├── ScorePlayer.js        ← Lecteur audio Score
 │       └── lib/
 │           ├── vexflow.js        ← Bibliothèque VexFlow
@@ -330,7 +335,9 @@ audio-to-sheet/
 ├── outputs/                      ← Fichiers MIDI/XML exportés
 ├── references/                   ← Références musicales
 ├── docs/
-│   └── presets-musique-classique.md  ← Documentation presets classiques
+│   ├── presets-musique-classique.md  ← Documentation presets classiques
+│   ├── spike-mt3.md                 ← Spike MT3 / séparateurs (BS-RoFormer, DeFormer…)
+│   └── plan-editeur-v6.md            ← Plan de l’éditeur v6
 ├── config.yaml                   ← Configuration globale
 ├── proxy.py                      ← Proxy HTTP
 ├── Lanceur test.bat              ← Lanceur automatique Windows
@@ -350,6 +357,8 @@ audio-to-sheet/
 | **Transkun** | Transcripteur Transformer SOTA | — | Installé via pip |
 | **hFT-Transformer** (Sony) | Transcription audio Transformer | Apache 2.0 | ⚠️ Installation manuelle requise |
 | **Demucs** | Séparation audio (isolation piano) | MIT | Installé via pip |
+| **MSST** (`msst[bs-roformer]`) | Séparation 4/12 stems : BS-RoFormer, DeFormer, Stem Fission | MIT | Installé via pip |
+| **mt3-infer** (YourMT3) | Classification multi-instruments (analyse spectrale) | Apache 2.0 | Installé via git (poids ~874 Mo au premier usage) |
 | **Flask** | Serveur web local | BSD | Installé via pip |
 | **Flask-CORS** | Gestion des CORS | MIT | Installé via pip |
 | **mido** | Lecture/écriture MIDI | MIT | Installé via pip |

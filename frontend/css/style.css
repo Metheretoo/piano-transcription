@@ -204,7 +204,7 @@ body::before {
   border: 2px dashed var(--panel-border);
   border-radius: var(--radius);
   background: var(--panel);
-  padding: 64px 32px;
+  padding: 24px 16px;
   text-align: center;
   cursor: pointer;
   transition: border-color var(--transition), background var(--transition), box-shadow var(--transition);
@@ -232,8 +232,8 @@ body::before {
 .drop-inner { position: relative; }
 
 .drop-icon {
-  font-size: 64px;
-  margin-bottom: 20px;
+  font-size: 36px;
+  margin-bottom: 10px;
   display: block;
   animation: float 3s ease-in-out infinite;
   filter: drop-shadow(0 0 20px rgba(245,158,11,0.4));
@@ -245,19 +245,19 @@ body::before {
 }
 
 .drop-title {
-  font-size: 24px;
+  font-size: 19px;
   font-weight: 700;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   letter-spacing: -0.4px;
 }
 
 .drop-sub {
   color: var(--text-2);
-  margin-bottom: 24px;
+  margin-bottom: 12px;
 }
 
 .drop-hint {
-  margin-top: 16px;
+  margin-top: 8px;
   font-size: 13px;
   color: var(--text-3);
   font-family: var(--mono);
@@ -280,6 +280,22 @@ input[type="file"] { display: none; }
   margin-bottom: 20px;
   letter-spacing: 0.2px;
 }
+
+/* Partie ⚙️ repliable : fermée au démarrage (seul le titre est visible). */
+.settings-details { padding: 16px 32px; }
+
+.settings-details > summary.settings-title {
+  display: list-item;
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 0;
+}
+
+.settings-details > summary.settings-title:hover { color: var(--text-1); }
+
+.settings-details[open] { padding: 28px 32px; }
+
+.settings-details[open] > summary.settings-title { margin-bottom: 20px; }
 
 .settings-grid {
   display: grid;
@@ -433,6 +449,45 @@ input[type="file"] { display: none; }
   padding: 16px;
   font-size: 16px;
   letter-spacing: 0.3px;
+}
+
+/* ── Sélecteur de mode (dépôt en haut, options en bas) ──────────────────── */
+.mode-selector {
+  display: flex;
+  gap: 8px;
+}
+
+.mode-btn {
+  flex: 1 1 0;
+  padding: 12px 10px;
+  background: var(--surface);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: all var(--transition);
+}
+
+.mode-btn:hover {
+  border-color: var(--violet-light);
+  color: var(--text-1);
+}
+
+.mode-btn:focus-visible { box-shadow: 0 0 0 3px var(--violet-glow); }
+
+.mode-btn.active {
+  background: var(--violet);
+  border-color: var(--violet);
+  color: #fff;
+  box-shadow: 0 0 12px var(--violet-glow);
+}
+
+@media (max-width: 768px) {
+  .mode-selector { display: grid; grid-template-columns: 1fr 1fr; }
 }
 
 .btn-icon { font-size: 16px; }
@@ -981,7 +1036,7 @@ input[type="file"] { display: none; }
 
 @media (max-width: 600px) {
   .app-main { padding: 16px; }
-  .drop-zone { padding: 40px 16px; }
+  .drop-zone { padding: 20px 12px; }
   .settings-grid { grid-template-columns: 1fr; }
   .settings-card { padding: 20px 16px; }
 }
@@ -1092,6 +1147,308 @@ input[type="file"] { display: none; }
 
 .advanced-settings-summary:hover {
   color: var(--violet);
+}
+
+/* Options d'analyse spectrale (ouvertes par le mode « spectrale ») */
+.spectral-settings-details {
+  border-top: 1px solid var(--panel-border);
+  padding-top: 20px;
+  margin-bottom: 24px;
+}
+
+.spectral-settings-summary {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--violet-light);
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 16px;
+  outline: none;
+  transition: color var(--transition);
+  display: list-item;
+}
+
+.spectral-settings-summary:hover {
+  color: var(--violet);
+}
+
+/* ── Section analyse spectrale ─────────────────────────────────────────── */
+.spectral-section {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.spectral-header {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.spectral-header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.spectral-meta {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.spectral-card {
+  background: var(--surface);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 16px;
+  overflow-x: auto;
+}
+
+.spectral-card-title {
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+
+.pianoroll-canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.spectral-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.spectral-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.spectral-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.spectral-section {
+  height: calc(100vh - 230px);
+  min-height: 320px;
+}
+
+.spectral-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 520px);
+  gap: 20px;
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.spectral-notes-col {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.spectral-notes-col .spectral-card {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.spectral-notes-col .spectral-canvas-wrap {
+  flex: 1;
+  min-height: 0;
+}
+
+.spectral-notes-col .spectral-canvas-wrap canvas {
+  height: 100%;
+}
+
+/* Colonne droite : hauteur partagée entre les cartes, sans défilement :
+   l'axe du temps de chaque spectrogramme reste toujours visible. */
+.spectral-stems-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+  height: 100%;
+  min-height: 0;
+}
+
+.spectral-legend-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+@media (max-width: 900px) {
+  .spectral-section {
+    height: auto;
+  }
+  .spectral-grid {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .spectral-stems-col {
+    overflow: visible;
+    height: auto;
+  }
+  .spectral-stem-card {
+    flex: none;
+  }
+  .spectral-stem-card .spectral-canvas-wrap {
+    flex: none;
+  }
+  .spectral-stem-card .spectral-canvas {
+    height: auto;
+  }
+  .spectral-notes-col .spectral-canvas-wrap {
+    flex: none;
+  }
+  .spectral-notes-col .spectral-canvas-wrap canvas {
+    height: auto;
+  }
+}
+
+.spectral-stem-card {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+/* Le canvas remplit la carte : spectrogramme + axe du temps entièrement visibles. */
+.spectral-stem-card .spectral-canvas-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.spectral-stem-card .spectral-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.spectral-stem-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+.spectral-stem-meta {
+  color: var(--text-2);
+}
+
+.spectral-stem-toggle {
+  margin-left: auto;
+  cursor: pointer;
+}
+
+.spectral-stem-play {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--panel-border);
+  background: transparent;
+  color: var(--text-1);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.spectral-stem-play:hover {
+  border-color: var(--violet);
+  color: var(--violet-light);
+}
+
+.spectral-stem-card.playing {
+  border-color: var(--violet);
+}
+
+.spectral-player {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.spectral-player-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--panel-border);
+  background: transparent;
+  color: var(--text-1);
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.spectral-player-btn:hover {
+  border-color: var(--violet);
+  color: var(--violet-light);
+}
+
+.spectral-progress {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--panel-border);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.spectral-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--violet);
+}
+
+.spectral-time {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.spectral-canvas-wrap {
+  position: relative;
+  cursor: pointer;
+}
+
+.spectral-canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.spectral-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: var(--violet-light);
+  pointer-events: none;
+  box-shadow: 0 0 6px var(--violet-glow);
+}
+
+.spectral-canvas {
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  border-radius: 6px;
 }
 
 .advanced-settings-grid {

@@ -56,6 +56,15 @@ torch-optimizer>=0.3
 
 # ── Audio separation (si activé dans options) ────────────────────────────────
 demucs>=4.0
+msst[bs-roformer]>=0.1.0  # BS-RoFormer / Mel-Band Roformer (voir docs/spike-mt3.md)
+
+# ── MT3 (classification par instrument, via mt3-infer) ──────────────────────
+# Installation depuis Git (plus de publication PyPI, voir README openmirlab).
+# transformers doit rester < 5 : le code vendored MR-MT3 / MT3-PyTorch
+# casse avec la 5.x (T5Stack.get_extended_attention_mask supprimé).
+# Voir docs/spike-mt3.md : seul YourMT3 fonctionne tel quel en 0.2.0.
+mt3-infer @ git+https://github.com/openmirlab/mt3-infer.git
+transformers==4.43.4
 
 # ── Basic Pitch (Spotify audio-to-sheet) ──────────────────────────────────────
 basic-pitch>=0.4.0
